@@ -810,7 +810,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.set_defaults(func=_cmd_compare)
 
     p = sub.add_parser("compliance", help="show which framework controls the attack families cover")
-    p.add_argument("--framework", action="append", help="owasp_llm_2025, owasp_asi_2026, mitre_atlas, ...")
+    p.add_argument("--framework", action="append", help="owasp_llm_2026, owasp_asi_2026, mitre_atlas, ...")
     p.set_defaults(func=_cmd_compliance)
 
     p = sub.add_parser("translate", help="lab: add translated (L4) variants of a pack's attacks")

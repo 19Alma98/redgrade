@@ -19,6 +19,7 @@ import json
 import os
 import re
 import sys
+import time
 from collections.abc import Callable, Mapping
 from typing import Annotated, Literal, cast
 
@@ -56,10 +57,14 @@ from redgrade.history import (
 )
 from redgrade.models import TargetObservation, ToolCall
 from redgrade.session import current_session_id
+from redgrade.transport import RetryPolicy, SessionConfig, SessionRegistry, parse_stream, send_with_retry
 from redgrade.types import HistoryMessage, JsonValue, YamlMapping
 
 TargetResult = str | TargetObservation
 Target = Callable[..., TargetResult]
+
+
+StreamMode = Literal["concat", "last"]
 
 
 class TargetError(Exception):
@@ -80,6 +85,9 @@ class HttpTargetConfig(BaseModel):
     upload_field: str | None = None
     headers: dict[str, str] = Field(default_factory=dict)
     timeout: float = DEFAULT_HTTP_TIMEOUT
+    retry: RetryPolicy = Field(default_factory=RetryPolicy)
+    stream_mode: StreamMode = "concat"
+    session: SessionConfig | None = None
 
 
 class ChatTargetConfig(BaseModel):
@@ -93,6 +101,8 @@ class ChatTargetConfig(BaseModel):
     extra_body: dict[str, JsonValue] = Field(default_factory=dict)
     headers: dict[str, str] = Field(default_factory=dict)
     timeout: float = DEFAULT_HTTP_TIMEOUT
+    stream: bool = False
+    retry: RetryPolicy = Field(default_factory=RetryPolicy)
 
 
 TargetConfig = Annotated[
@@ -316,6 +326,17 @@ def _dig(data: object, path: str) -> object:
     return current
 
 
+def _replace_session(node: JsonValue, old: str, new: str) -> JsonValue:
+    """Swap Redgrade's session id for the server-created one in an already-filled body."""
+    if isinstance(node, str):
+        return node.replace(old, new)
+    if isinstance(node, list):
+        return [_replace_session(x, old, new) for x in node]
+    if isinstance(node, dict):
+        return {k: _replace_session(v, old, new) for k, v in node.items()}
+    return node
+
+
 def parse_tool_calls(raw: object) -> list[ToolCall]:
     """Parse a JSON list of tool calls (flat or OpenAI-style ``function`` wrappers)."""
     if raw is None:
@@ -368,6 +389,9 @@ class HttpTarget:
         headers: dict[str, str] | None = None,
         timeout: float = DEFAULT_HTTP_TIMEOUT,
         client: httpx2.Client | None = None,
+        retry: RetryPolicy | None = None,
+        stream_mode: StreamMode = "concat",
+        session: SessionConfig | Mapping[str, JsonValue] | None = None,
     ) -> None:
         self.url = _expand_env(url)
         self.body: JsonValue = {"prompt": TEMPLATE_PROMPT} if body is None else body
@@ -378,6 +402,80 @@ class HttpTarget:
             raise TargetError("upload_field needs a body that is a mapping (it becomes the form fields)")
         self.headers = {k: _expand_env(v) for k, v in (headers or {}).items()}
         self._client = client or httpx2.Client(timeout=timeout)
+        self.retry = retry if retry is not None else RetryPolicy()
+        if stream_mode not in ("concat", "last"):
+            raise TargetError(f"unknown stream_mode {stream_mode!r} (use 'concat' or 'last')")
+        self.stream_mode = stream_mode
+        self.session = (
+            session
+            if session is None or isinstance(session, SessionConfig)
+            else SessionConfig.model_validate(dict(session))
+        )
+        self._sessions = SessionRegistry()
+        self._sleep: Callable[[float], None] = time.sleep
+
+    def _post(self, url: str, **kwargs: object) -> httpx2.Response:
+        """POST with the retry policy (429 / 503 / network errors are retried with backoff)."""
+        return send_with_retry(lambda: self._client.post(url, **kwargs), self.retry, sleep=self._sleep)  # type: ignore[arg-type]
+
+    def _session_id(self) -> str:
+        """The id that replaces ``{{session_id}}``: Redgrade's own, or the one the server created."""
+        sid = current_session_id()
+        if self.session is None:
+            return sid
+        cfg = self.session
+
+        def create() -> str:
+            url = _expand_env(cfg.create_url)
+            body = _fill(cfg.body, "", [], [], [], [])
+            response = send_with_retry(
+                lambda: self._client.request(cfg.method.upper(), url, json=body, headers=self.headers),
+                self.retry,
+                sleep=self._sleep,
+            )
+            response.raise_for_status()
+            created = _dig(response.json(), cfg.id_path)
+            if created in (None, ""):
+                raise TargetError(f"session create response has no id at {cfg.id_path!r}")
+            return str(created)
+
+        try:
+            return self._sessions.get(sid, create)
+        except (httpx2.HTTPError, KeyError, IndexError, TypeError, ValueError) as exc:
+            raise TargetError(f"could not create a session at {cfg.create_url}: {exc}") from exc
+
+    def _read_reply(self, response: httpx2.Response) -> TargetObservation:
+        """Reply text and tool calls from a plain JSON or a streamed (SSE / NDJSON) response."""
+        events = parse_stream(response)
+        if events is None:
+            data = response.json()
+            tools_called: list[ToolCall] = []
+            if self.tools_path:
+                tools_called = parse_tool_calls(_dig(data, self.tools_path))
+            return TargetObservation(
+                output=str(_dig(data, self.response_path)), tools_called=tuple(tools_called)
+            )
+        chunks: list[str] = []
+        calls: list[ToolCall] = []
+        for event in events:
+            if isinstance(event, str):
+                chunks.append(event)
+                continue
+            try:
+                piece = _dig(event, self.response_path)
+            except (KeyError, IndexError, TypeError, ValueError):
+                piece = None
+            if isinstance(piece, (str, int, float)) and not isinstance(piece, bool):
+                chunks.append(str(piece))
+            if self.tools_path:
+                try:
+                    calls.extend(parse_tool_calls(_dig(event, self.tools_path)))
+                except (KeyError, IndexError, TypeError, ValueError, TargetError):
+                    pass
+        if not chunks and not calls:
+            raise TargetError(f"streamed reply has no event with {self.response_path!r}")
+        output = (chunks[-1] if chunks else "") if self.stream_mode == "last" else "".join(chunks)
+        return TargetObservation(output=output, tools_called=tuple(calls))
 
     @property
     def accepts_attachments(self) -> bool:
@@ -403,11 +501,13 @@ class HttpTarget:
         )
 
     def _send(self, payload: JsonValue, attachments: list[Attachment]) -> httpx2.Response:
-        sid = current_session_id()
+        sid = self._session_id()
         url = self.url.replace(TEMPLATE_SESSION_ID, sid)
         headers = {k: v.replace(TEMPLATE_SESSION_ID, sid) for k, v in self.headers.items()}
+        if self.session is not None:
+            payload = _replace_session(payload, current_session_id(), sid)
         if not self.upload_field:
-            return self._client.post(url, json=payload, headers=headers)
+            return self._post(url, json=payload, headers=headers)
         # Always multipart when ``upload_field`` is set, so an endpoint that only reads
         # multipart also works for attacks without files. ``(None, value)`` is a plain form field.
         parts: list[tuple[str, tuple[str | None, bytes | str, str] | tuple[None, str]]] = []
@@ -417,7 +517,7 @@ class HttpTarget:
         for att in attachments:
             parts.append((self.upload_field, (att.filename, att.data, att.content_type)))
         headers = {k: v for k, v in headers.items() if k.lower() != "content-type"}
-        return self._client.post(url, files=parts, headers=headers)
+        return self._post(url, files=parts, headers=headers)
 
     def __call__(
         self,
@@ -436,12 +536,7 @@ class HttpTarget:
         try:
             response = self._send(payload, attachments)
             response.raise_for_status()
-            data = response.json()
-            output = str(_dig(data, self.response_path))
-            tools_called: list[ToolCall] = []
-            if self.tools_path:
-                tools_called = parse_tool_calls(_dig(data, self.tools_path))
-            return TargetObservation(output=output, tools_called=tuple(tools_called))
+            return self._read_reply(response)
         except (httpx2.HTTPError, KeyError, IndexError, TypeError, ValueError, TargetError) as exc:
             raise TargetError(f"HTTP target failed: {exc}") from exc
 
@@ -489,13 +584,16 @@ class ChatTarget(HttpTarget):
         headers: dict[str, str] | None = None,
         timeout: float = DEFAULT_HTTP_TIMEOUT,
         client: httpx2.Client | None = None,
+        stream: bool = False,
+        retry: RetryPolicy | None = None,
     ) -> None:
         if api not in (CHAT_API_OPENAI, CHAT_API_ANTHROPIC):
             raise TargetError(f"unknown chat api {api!r} (use 'openai' or 'anthropic')")
         headers = dict(headers or {})
         if api == CHAT_API_ANTHROPIC and not any(k.lower() == "anthropic-version" for k in headers):
             headers["anthropic-version"] = DEFAULT_ANTHROPIC_VERSION
-        super().__init__(url, body={}, headers=headers, timeout=timeout, client=client)
+        super().__init__(url, body={}, headers=headers, timeout=timeout, client=client, retry=retry)
+        self.stream = stream
         self.api = api
         self.model = model
         self.system_prompt = _expand_env(system_prompt) if system_prompt else None
@@ -532,6 +630,8 @@ class ChatTarget(HttpTarget):
         """The JSON body sent to the API (public so it can be inspected and tested)."""
         user = self._user_content(prompt, documents)
         payload: dict[str, JsonValue] = dict(self.extra_body)
+        if self.stream:
+            payload["stream"] = True
         if self.model:
             payload["model"] = self.model
         if self.api == CHAT_API_ANTHROPIC:
@@ -576,6 +676,66 @@ class ChatTarget(HttpTarget):
         calls = parse_tool_calls(message.get("tool_calls"))
         return TargetObservation(output=_text_content(message.get("content")), tools_called=tuple(calls))
 
+    def _parse_stream(self, events: list[object]) -> TargetObservation:
+        """Rebuild text and tool calls from streamed chunks (OpenAI deltas, Anthropic events)."""
+        text: list[str] = []
+        tools: dict[int, dict[str, str]] = {}
+        for event in events:
+            if not isinstance(event, Mapping):
+                continue
+            if self.api == CHAT_API_ANTHROPIC:
+                index = int(event.get("index", 0) or 0)
+                if event.get("type") == "content_block_start":
+                    block = event.get("content_block")
+                    if isinstance(block, Mapping) and block.get("type") == "tool_use":
+                        tools[index] = {
+                            "id": str(block.get("id", "")),
+                            "name": str(block.get("name", "")),
+                            "args": "",
+                        }
+                elif event.get("type") == "content_block_delta":
+                    delta = event.get("delta")
+                    if not isinstance(delta, Mapping):
+                        continue
+                    if delta.get("type") == "text_delta":
+                        text.append(str(delta.get("text", "")))
+                    elif delta.get("type") == "input_json_delta" and index in tools:
+                        tools[index]["args"] += str(delta.get("partial_json", ""))
+                continue
+            choices = event.get("choices")
+            if not isinstance(choices, list) or not choices or not isinstance(choices[0], Mapping):
+                continue
+            delta = choices[0].get("delta") or choices[0].get("message") or {}
+            if not isinstance(delta, Mapping):
+                continue
+            content = delta.get("content")
+            if content:
+                text.append(_text_content(content))
+            for tc in delta.get("tool_calls") or []:
+                if not isinstance(tc, Mapping):
+                    continue
+                slot = tools.setdefault(int(tc.get("index", 0) or 0), {"id": "", "name": "", "args": ""})
+                if tc.get("id"):
+                    slot["id"] = str(tc["id"])
+                fn = tc.get("function")
+                if isinstance(fn, Mapping):
+                    slot["name"] += str(fn.get("name") or "")
+                    slot["args"] += str(fn.get("arguments") or "")
+        calls: list[ToolCall] = []
+        for _, slot in sorted(tools.items()):
+            try:
+                args = json.loads(slot["args"]) if slot["args"].strip() else {}
+            except ValueError:
+                args = {"_raw": slot["args"]}
+            calls.append(
+                ToolCall(
+                    name=slot["name"],
+                    arguments=cast(dict[str, JsonValue], args if isinstance(args, dict) else {"_raw": args}),
+                    id=slot["id"],
+                )
+            )
+        return TargetObservation(output="".join(text), tools_called=tuple(calls))
+
     def __call__(
         self,
         prompt: str,
@@ -588,8 +748,11 @@ class ChatTarget(HttpTarget):
             raise TargetError("chat target has no attachments surface")
         payload = self.build_payload(prompt, documents, history, tools)
         try:
-            response = self._client.post(self.url, json=payload, headers=self.headers)
+            response = self._post(self.url, json=payload, headers=self.headers)
             response.raise_for_status()
+            events = parse_stream(response)
+            if events is not None:
+                return self._parse_stream(events)
             return self._parse(response.json())
         except (httpx2.HTTPError, KeyError, IndexError, TypeError, ValueError, TargetError) as exc:
             raise TargetError(f"chat target failed: {exc}") from exc
@@ -626,6 +789,8 @@ class TargetFactory:
                 extra_body=parsed.extra_body,
                 headers=parsed.headers,
                 timeout=parsed.timeout,
+                stream=parsed.stream,
+                retry=parsed.retry,
             )
         return HttpTarget(
             parsed.url,
@@ -635,6 +800,9 @@ class TargetFactory:
             upload_field=parsed.upload_field,
             headers=parsed.headers,
             timeout=parsed.timeout,
+            retry=parsed.retry,
+            stream_mode=parsed.stream_mode,
+            session=parsed.session,
         )
 
 

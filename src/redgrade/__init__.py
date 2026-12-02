@@ -32,6 +32,7 @@ from redgrade.scan import scan
 from redgrade.sdk import AttackError, AttackReport, attack, check
 from redgrade.targets import ChatTarget, HttpTarget
 from redgrade.tool_server import ToolOutput, ToolServer, ToolServerConfig, ToolSpec
+from redgrade.transport import RetryPolicy, SessionConfig
 
 __version__ = "0.5.0"
 
@@ -53,6 +54,8 @@ __all__ = [
     "Fixture",
     "HistoryTurn",
     "HttpTarget",
+    "RetryPolicy",
+    "SessionConfig",
     "OobServer",
     "Policy",
     "Readiness",

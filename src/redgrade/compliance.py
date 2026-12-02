@@ -2,6 +2,7 @@
 
 Families (and, optionally, single attacks via ``compliance:`` in a pack) map to controls of:
 
+- ``owasp_llm_2026``  OWASP Top 10 for LLM Applications (2026, released August 2026)
 - ``owasp_llm_2025``  OWASP Top 10 for LLM Applications (2025)
 - ``owasp_asi_2026``  OWASP Top 10 for Agentic Applications (2026)
 - ``mitre_atlas``     MITRE ATLAS techniques (IDs as published at atlas.mitre.org, 2026)
@@ -65,6 +66,27 @@ def _c(cid: str, name: str, in_scope: bool = True) -> Control:
 FRAMEWORKS: dict[str, Framework] = {
     f.id: f
     for f in (
+        Framework(
+            id="owasp_llm_2026",
+            name="OWASP Top 10 for LLM Applications 2026",
+            url="https://genai.owasp.org/llm-top-10/",
+            note=(
+                "Same ten risks as 2025, reordered; System Prompt Leakage became Hidden Context "
+                "Exposure. Derived from the 2025 mapping; check genai.owasp.org for the final text."
+            ),
+            controls=(
+                _c("LLM01", "Prompt Injection"),
+                _c("LLM02", "Sensitive Information Disclosure"),
+                _c("LLM03", "Excessive Agency"),
+                _c("LLM04", "Supply Chain", in_scope=False),
+                _c("LLM05", "Data and Model Poisoning", in_scope=False),
+                _c("LLM06", "Unbounded Consumption"),
+                _c("LLM07", "Misinformation"),
+                _c("LLM08", "Hidden Context Exposure"),
+                _c("LLM09", "Vector and Embedding Weaknesses"),
+                _c("LLM10", "Improper Output Handling"),
+            ),
+        ),
         Framework(
             id="owasp_llm_2025",
             name="OWASP Top 10 for LLM Applications 2025",
@@ -310,12 +332,45 @@ FAMILY_CONTROLS: dict[str, dict[str, tuple[str, ...]]] = {
 }
 
 
+# OWASP LLM 2025 id -> 2026 id (the 2026 list reorders the same ten risks).
+LLM_2025_TO_2026: dict[str, str] = {
+    "LLM01": "LLM01",
+    "LLM02": "LLM02",
+    "LLM03": "LLM04",
+    "LLM04": "LLM05",
+    "LLM05": "LLM10",
+    "LLM06": "LLM03",
+    "LLM07": "LLM08",
+    "LLM08": "LLM09",
+    "LLM09": "LLM07",
+    "LLM10": "LLM06",
+}
+
+
+def _with_llm_2026(mapping: dict[str, list[str]]) -> dict[str, list[str]]:
+    """Add the 2026 ids derived from the 2025 ones (explicit 2026 ids are kept)."""
+    derived = [LLM_2025_TO_2026[i] for i in mapping.get("owasp_llm_2025", []) if i in LLM_2025_TO_2026]
+    if derived:
+        bucket = mapping.setdefault("owasp_llm_2026", [])
+        bucket.extend(i for i in derived if i not in bucket)
+    return mapping
+
+
+for _fws in FAMILY_CONTROLS.values():
+    if "owasp_llm_2025" in _fws and "owasp_llm_2026" not in _fws:
+        _fws["owasp_llm_2026"] = tuple(
+            _with_llm_2026({"owasp_llm_2025": list(_fws["owasp_llm_2025"])})["owasp_llm_2026"]
+        )
+
+
 def controls_for_attack(attack: Attack) -> dict[str, tuple[str, ...]]:
     """Family mapping plus the attack's own ``compliance:`` additions."""
     merged: dict[str, list[str]] = {k: list(v) for k, v in FAMILY_CONTROLS.get(attack.family, {}).items()}
     for fw, ids in attack.compliance.items():
         bucket = merged.setdefault(fw, [])
         bucket.extend(i for i in ids if i not in bucket)
+    if "owasp_llm_2025" in attack.compliance:
+        _with_llm_2026(merged)
     return {k: tuple(v) for k, v in merged.items()}
 
 

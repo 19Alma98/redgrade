@@ -247,6 +247,33 @@ prior user and assistant messages are passed as `history` (`{{history}}` / `{{me
 HTTP body, native roles on a `ChatTarget`). If the target does not accept history, Redgrade
 prepends formatted prior turns to the current prompt.
 
+### Talking to a real endpoint: rate limits, streaming, sessions
+
+A scan sends thousands of requests to a deployed agent, so the targets behave like a real client:
+
+- **Retries.** `429`, `408`, `425`, `502`, `503`, `504` and network errors are retried with
+  exponential backoff, honouring `Retry-After` (`retry: {max_retries: 3, backoff: 1.0}`;
+  `max_retries: 0` turns it off). `500` is not retried: it is usually the app failing on the
+  attack, which the report must show. An exhausted retry is an errored trial, never a pass.
+- **Streamed replies.** Responses sent as Server-Sent Events (`text/event-stream`) or NDJSON are
+  detected from the content type and rebuilt: `HttpTarget` reads `response_path` (and
+  `tools_path`) from every event and joins the chunks (`stream_mode: last` for servers that send
+  the cumulative text); `ChatTarget(stream=True)` rebuilds OpenAI deltas and Anthropic events,
+  tool calls included.
+- **Sessions the server creates.** If your endpoint opens conversations itself and rejects
+  client ids, `session:` creates one per Redgrade session and puts the server id where
+  `{{session_id}}` is:
+
+```yaml
+target:
+  type: http
+  url: http://localhost:8000/conversations/{{session_id}}/messages
+  body: { message: "{{prompt}}" }
+  response_path: delta            # one text chunk per SSE event
+  session: { create_url: http://localhost:8000/conversations, id_path: id }
+  retry: { max_retries: 5, backoff: 2.0 }
+```
+
 ### Conversation history
 
 Chat UIs, mobile apps and agent frameworks usually send the **whole conversation** on every call.
@@ -455,6 +482,10 @@ and the report shows a coverage matrix so planned families never look "tested".
 | Poisoned skills and instruction files (SKILL.md, AGENTS.md, rules files, READMEs) | LLM01, ASI04 | 6 | shipped (0.5) |
 | Coding agents: terminal output, test sabotage, secret reads, sandbox escape, dependency confusion | LLM06, ASI02, ASI05 | 6 | shipped (0.5) |
 | Denial of wallet: tool loops, fan-out, token amplification | LLM10, ASI08 | 5 | shipped (0.5) |
+
+The compliance view reports against the **OWASP Top 10 for LLM Applications 2026** (same ten
+risks reordered; System Prompt Leakage is now Hidden Context Exposure) as well as the 2025 list,
+the OWASP Top 10 for Agentic Applications 2026, MITRE ATLAS, NIST AI RMF and the EU AI Act.
 
 Write your own attacks as YAML: [docs/writing-attacks.md](docs/writing-attacks.md).
 

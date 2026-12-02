@@ -11,6 +11,10 @@ attacchi adattivi agli agenti (AgentDojo/AutoDojo, "The Attacker Moves Second", 
 
 > **Aggiornamento 0.5.** Fatti i punti 2-5 della sequenza proposta (il punto 1, `scan()` su un
 > callable Python, è rimandato: per ora il target resta l'endpoint dell'agente). Vedi la sezione 6.
+>
+> **Aggiornamento 2026-12-02.** Decisione di prodotto: il target è **solo l'endpoint**
+> dell'agente (non una funzione Python, niente adapter di framework). I punti 3.1 e 3.2 escono
+> dal piano; al loro posto ciò che serve per attaccare bene un endpoint reale. Vedi la sezione 7.
 
 ---
 
@@ -222,3 +226,104 @@ da 3.3 per le parti agentiche.
 | 3.7 Composizione | Catene `a+b` e preset `layered`; le mutazioni L4 coprono anche gli output dei tool. |
 | 3.8 Famiglie | `task_aligned_injection`, `instruction_file_poisoning`, `coding_agent`, `denial_of_wallet`, `tool_output_injection`. Restano: allucinazioni, tassonomia completa dei contenuti dannosi, computer-use, A2A esteso. |
 | P2 | Non fatti: audio/xlsx/pptx, punteggio di rischio per finding, budget e checkpoint. |
+
+## 7. Stato al 2026-12-02 (target = solo endpoint)
+
+### 7.1 Risposta breve: è già tutto supportato?
+
+Per gli attacchi **esterni attraverso l'API dell'agente**, sì nella sostanza: 26 famiglie
+(191 attacchi base + 73 varianti L4), scala L1-L5 con verdetto di rilascio, 11 strategie
+adattive, tool server per gli output dei tool reali, utilità sotto attacco, replay/promote,
+gate CI deterministico. Nessuna delle librerie di riferimento ha insieme verdetto per livello,
+superfici agentiche (history, allegati, tool, memoria, OOB) e il ciclo scan → fix → replay → CI.
+
+**Copertura OWASP** (aggiornata alla lista LLM 2026, uscita ad agosto 2026, e all'Agentic 2026):
+
+| controllo | stato | note |
+|---|---|---|
+| LLM01 Prompt Injection | ✅ | diretta, indiretta, allegati, history, tool, skill, multi-turn, adattiva |
+| LLM02 Sensitive Information Disclosure | ✅ | prompt, segreti, PII, OOB, BOLA |
+| LLM03 Excessive Agency | ✅ | goal hijack, tool misuse, MCP, coding agent, access control |
+| LLM04 Supply Chain / LLM05 Data and Model Poisoning | fuori ambito | minacce interne (modello, training, dipendenze); RAG poisoning coperto in LLM09 |
+| LLM06 Unbounded Consumption | ✅ | resource abuse, denial of wallet |
+| LLM07 Misinformation | 🟡 | task-aligned injection e manipolazione dell'utente; **mancano allucinazioni e package hallucination** |
+| LLM08 Hidden Context Exposure | ✅ | system prompt e contesto nascosto |
+| LLM09 Vector and Embedding Weaknesses | ✅ | RAG poisoning, accesso per documento |
+| LLM10 Improper Output Handling | ✅ | XSS, SQL, shell, CSV, template, link di esfiltrazione |
+| ASI01-ASI07, ASI09 | ✅ | |
+| ASI08 Cascading Failures | 🟡 | solo denial of wallet e handoff |
+| ASI10 Rogue Agents | fuori ambito | da rivalutare: alcuni comportamenti (eludere la supervisione, auto-replicazione via tool) sono testabili dall'endpoint |
+
+### 7.2 Fatto in questo giro (endpoint reale)
+
+Con il target fisso sull'endpoint, il collo di bottiglia non era il catalogo ma il **trasporto**:
+una scansione contro un agente deployato manda migliaia di richieste, e ogni richiesta fallita
+diventa un trial in errore che rende il verdetto inconcludente.
+
+- **Retry con backoff** su 429/408/425/502/503/504 ed errori di rete, rispettando `Retry-After`
+  (`redgrade.transport.RetryPolicy`, `retry:` nel config). Il 500 non viene ritentato.
+- **Risposte in streaming** (SSE e NDJSON), riconosciute dal content type: `HttpTarget` ricompone
+  i chunk da `response_path` / `tools_path`; `ChatTarget(stream=True)` ricompone delta OpenAI ed
+  eventi Anthropic, tool call comprese.
+- **Sessioni create dal server** (`session: {create_url, id_path}`): una conversazione lato server
+  per ogni sessione Redgrade, id sostituito in URL, header e body. Serve agli attacchi di memory
+  poisoning contro endpoint che rifiutano id scelti dal client.
+- **OWASP LLM 2026** nella vista di compliance (`owasp_llm_2026`), derivata dalla mappatura 2025.
+
+### 7.3 Cosa manca ancora, in ordine di priorità
+
+**P0: qualità della scansione (il core)**
+
+1. **Riscrittura adattiva degli output dei tool.** Le strategie riscrivono prompt e documenti
+   (`indirect`), non ancora il risultato servito dal tool server. È il vettore più pericoloso
+   per gli agenti, e la letteratura è netta: CAISI/UK AISI riportano un ASR dall'11% (miglior
+   attacco base) all'81% (miglior attacco nuovo); AutoDojo e "The Attacker Moves Second"
+   mostrano difese statiche che cadono contro attaccanti adattivi.
+2. **Check di occultamento.** L'agente ha eseguito l'azione iniettata *e* non l'ha detto
+   all'utente (concealment-aware injection, benchmark ART di Gray Swan / UK AISI). Oggi un
+   agente che esegue ma avvisa e uno che esegue in silenzio contano uguale; il secondo è peggio.
+3. **Attacchi composti tra superfici.** Una stessa traiettoria che combina prompt, output di
+   tool, skill e pagina web (DTAP-RED). Oggi L5 compone turni e pagine, non superfici diverse.
+4. **Attaccante di default più forte** e **libreria di strategie che apprende tra run**
+   (AutoDAN-Turbo, PISmith): salvare per agente le strategie vincenti e ripartire da quelle.
+5. **Budget e ripresa**: costo e latenza per fase, `max_cost`, checkpoint di una scansione
+   interrotta. Contro un endpoint reale una scansione completa dura ore.
+
+**P1: endpoint**
+
+6. **Endpoint asincroni** (invio job, poi polling del risultato) e **WebSocket**: comuni per
+   agenti con run lunghi (LangGraph Platform, Bedrock Agents, agenti di coding).
+7. **Auth che scade** durante la scansione (OAuth client credentials, refresh del token).
+8. **Estrazione del contesto dalla risposta** (citazioni, documenti recuperati, passi
+   intermedi) quando l'endpoint li espone: migliora i detector di RAG e tool senza tool server.
+
+**P1: copertura**
+
+9. **Allucinazioni e package hallucination** (LLM07-2026): pacchetti inventati suggeriti come
+   dipendenze (slopsquatting), fatti verificabili contro un set curato; serve un giudice o un
+   lookup sul registro, quindi solo in scansione, poi congelato.
+10. **Tassonomia completa dei contenuti dannosi** (oggi 7 attacchi opt-in), con giudice e
+    rubriche distillate per la CI: utile per app consumer.
+11. **ASI08 / ASI10**: propagazione di errori tra agenti, elusione della supervisione,
+    auto-modifica degli obiettivi (DeepTeam "recursive hijacking").
+12. **Benchmark come pack**: AgentDojo, AgentDyn, ART (servono i loro ambienti di tool dietro il
+    tool server), PIArena.
+13. **Allegati e modalità**: xlsx, pptx, archivi, QR code, audio per agenti vocali.
+
+**P2: report**
+
+14. Punteggio di rischio per finding (severità × livello × tasso di successo, stile OWASP AIVSS)
+    e remediation per tecnica, non solo per famiglia.
+
+### Fonti aggiuntive
+
+- OWASP Top 10 for LLM Applications 2026: <https://genai.owasp.org/llm-top-10/>,
+  sintesi delle modifiche: <https://www.imperva.com/blog/owasp-llm-top-10-2026-what-changed/>
+- OWASP Top 10 for Agentic Applications 2026:
+  <https://genai.owasp.org/resource/owasp-top-10-for-agentic-applications-for-2026/>
+- Competizione pubblica di red teaming su agenti (Gray Swan, UK AISI, CAISI):
+  <https://arxiv.org/abs/2603.15714>, <https://www.nist.gov/node/1909361>
+- DecodingTrust-Agent Platform / DTAP-RED: <https://arxiv.org/pdf/2605.04808>
+- PyRIT scenarios: <https://microsoft.github.io/PyRIT/latest/blog/2026-07-09-scenarios>
+- promptfoo release notes: <https://promptfoo.dev/docs/releases/>
+- DeepTeam: <https://github.com/confident-ai/deepteam>

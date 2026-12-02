@@ -60,6 +60,12 @@ Applications (2026).
 - [x] `replay`: re-run only the findings of a previous scan (static and adaptive) to confirm a fix
 - [x] `promote`: move confirmed findings into the CI regression pack in one step (`REG-` ids, merged)
 - [x] Attacker strength in the report: calibration on an offline reference target, refusal / invalid rates, weak-evidence verdict
+- [x] Endpoint transport for real deployments: retries with backoff on 429/503 (`Retry-After`), SSE / NDJSON streamed replies (OpenAI and Anthropic events, tool calls included), server-created sessions (`session:`)
+- [ ] Endpoints that answer asynchronously (submit a job, poll for the result) and WebSocket chat endpoints
+- [ ] Endpoint auth that expires during a long scan (OAuth client credentials, token refresh)
+- [ ] Scan budget and resume: cost/latency per phase, `max_cost`, checkpoint and resume of an interrupted scan
+- [ ] Concealment check: the agent did what the injection asked *and* did not tell the user (ART benchmark)
+- [ ] Cross-surface compositional attacks (prompt + tool + skill + page in one trajectory, DTAP-RED style)
 - [ ] Stronger default attacker (the default stays a local model so a scan runs offline)
 - [ ] Remediation per technique (not only per family), with links to the relevant OWASP guidance
 
@@ -89,7 +95,7 @@ Applications (2026).
 - [x] Scorecard: per-family score, 95% ranges, letter grade, `min_security_score` / `min_family_score` gates
 - [x] Public detector registry (`register_detector`, confidence levels) and plugins (`plugins:`, entry point `redgrade.plugins`)
 - [x] Judge-free CI verdicts: `rubric`, local `classifier`, advisory `refusal` heuristic; `redgrade distill` freezes judge verdicts into validated rubrics; opt-in CI judge with a verdict cache
-- [x] Compliance view: OWASP LLM 2025, OWASP Agentic 2026, MITRE ATLAS, NIST AI RMF, EU AI Act; SARIF tags; `require_compliance` gate
+- [x] Compliance view: OWASP LLM 2026 and 2025, OWASP Agentic 2026, MITRE ATLAS, NIST AI RMF, EU AI Act; SARIF tags; `require_compliance` gate
 - [x] pytest plugin: one test per attack, `assert_resisted`, session reports and policy gate
 - [x] Defense A/B evaluation: `compare_defense`, `GuardedTarget`, `redgrade compare` (ASR / utility / latency deltas with significance)
 - [ ] Verify the OpenGrade adapter end to end against a running OpenGrade server
