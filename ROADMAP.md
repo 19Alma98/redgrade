@@ -5,7 +5,7 @@ vulnerabilities and gives a release verdict per attacker level (L1-L5); `check()
 it found in CI. Only attacks from **outside** the app are in scope (prompt, history, documents,
 attachments, tool results, web pages, memory). Priorities and the comparison with other tools
 are in [docs/gap-analysis.md](docs/gap-analysis.md); what ships today is in the
-[README](README.md#what-it-covers). Shipped history: git log.
+[README](README.md#what-it-attacks-and-how-it-checks). Shipped history: git log.
 
 ## Next
 
