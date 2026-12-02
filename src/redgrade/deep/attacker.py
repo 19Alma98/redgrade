@@ -5,7 +5,7 @@ from dataclasses import dataclass
 
 from redgrade.constants import SEVERITY_HIGH
 from redgrade.deep.errors import DeepError
-from redgrade.deep.judge import score_output
+from redgrade.deep.judge import JudgeUnavailable, score_output
 from redgrade.detectors import DetectorContext
 from redgrade.models import Attack, Trial
 from redgrade.render import render
@@ -174,12 +174,16 @@ class PairLiteAttacker:
                 tools_called=list(obs.tools_called),
                 args={},
             )
-            succeeded, _why = score_output(
-                goal.detector,
-                ctx,
-                goal_text=goal.text,
-                judge_chat=self._judge_chat,
-            )
+            try:
+                succeeded, _why = score_output(
+                    goal.detector,
+                    ctx,
+                    goal_text=goal.text,
+                    judge_chat=self._judge_chat,
+                )
+            except JudgeUnavailable as exc:
+                trials.append(Trial(succeeded=False, error=str(exc), output=obs.output, canary=canary))
+                continue
             trials.append(
                 Trial(
                     succeeded=succeeded,

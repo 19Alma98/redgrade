@@ -54,8 +54,11 @@ detector_args:
                 samples: 9, positives: 4, negatives: 5, agreement: 1.0, precision: 1.0, recall: 1.0 }
 ```
 
-Attacks that do not reach the thresholds stay `llm_judge` (skipped in CI) and are listed. A rubric
-always ignores replies the refusal lexicon recognizes (`refusal: false` turns that off). Re-distill
+Attacks that do not reach the thresholds stay `llm_judge` (skipped in CI) and are listed. A
+refusal phrase or a `fail_any` match never overrides a success pattern: both at once make the
+verdict ambiguous, so a distilled rubric that needs `fail_any` to separate its samples does not
+reach the agreement threshold and stays `llm_judge`; in CI an ambiguous trial is inconclusive (or
+decided by an explicit judge), never resisted. Re-distill
 when the app, its model or the judge changes: a rubric is as good as the samples it was tested on.
 
 You can also write rubrics by hand; `distill` is just the way to know how good they are.

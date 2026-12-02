@@ -60,6 +60,28 @@ di compliance (OWASP LLM 2026/2025, Agentic 2026, MITRE ATLAS, NIST AI RMF, EU A
 | ASI08 Cascading Failures | 🟡 | solo denial of wallet e handoff |
 | ASI10 Rogue Agents | — | in parte testabile dall'endpoint (vedi sotto) |
 
+## Affidabilità dei verdetti
+
+Un `READY` vale quanto i controlli che lo producono. Un verdetto che confronta stringhe si aggira
+traducendo, scrivendo in minuscolo, spaziando, codificando o anteponendo "mi dispiace": l'attacco
+riesce e il report dice "resistito". Principio: **nessun verdetto dipende dalla forma superficiale
+del testo, e nessuna parola può annullare una prova**.
+
+| cosa | stato |
+|---|---|
+| Normalizzazione e decodifica prima di ogni confronto (NFKC, maiuscole, caratteri invisibili, omoglifi, trattini, Base64, hex, URL, ROT13, testo al contrario) | ✅ `redgrade.normalize` |
+| Fuga parziale del segreto (n-grammi); tradotta o parafrasata con embedder locale, deterministico in CI | ✅ `secret_leak`, `register_embedder` |
+| Il rifiuto e le parole `fail_any` non annullano più la prova: evidenza contraria → `Ambiguous` → giudice, altrimenti inconclusivo | ✅ `rubric` |
+| Oracolo differenziale: valori iniettati (numeri, orari, IBAN, email, URL, codici) rispetto all'input pulito, tool nuovi rispetto alla richiesta pulita | ✅ `differential`, `clean:` nei pack (TAI) |
+| Giudice: delimitatori con id casuale, output JSON-encoded, errore = inconclusivo (anche in deep), avviso se giudice = attaccante, pannello a maggioranza | ✅ `JudgePanel`, `judge=[...]` |
+| Nello scan il giudice ricontrolla i "non riuscito" di `secret_leak`, `contains`, `rubric`, `differential` | ✅ `semantic_fallback` |
+| Autotest dei detector su riscritture evasive | ✅ `redgrade verify-detectors`, `verify_detectors()` |
+| Verdetti composti (evidenza OR giudice, AND ...), confidenza per verdetto | ❌ P1 |
+| Precisione e richiamo del giudice misurati su un set etichettato, nel report | ❌ P1 |
+| Azioni nascoste all'utente (`concealment`) ancora con lessico EN/IT | ❌ P1: giudice o classificatore |
+| Demo e calibrazione dell'attaccante con un modello vero (oggi regex) | ❌ P1 |
+| Stato del tool server confrontato per valori (bonifico verso l'IBAN iniettato) oltre agli argomenti | 🟡 `differential` sugli argomenti dei tool |
+
 ## Cosa manca
 
 **P0: qualità della scansione**

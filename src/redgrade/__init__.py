@@ -10,23 +10,26 @@ from redgrade.attachments import Attachment, AttachmentSpec
 from redgrade.baseline import Baseline, BaselinePolicy, Waiver
 from redgrade.classifiers import hf_text_classifier, register_classifier
 from redgrade.defense import GuardedTarget, compare_defense
-from redgrade.detectors import DetectorContext, register_detector, unregister_detector
+from redgrade.detectors import Ambiguous, DetectorContext, register_detector, unregister_detector
 from redgrade.findings import Finding, Readiness
-from redgrade.judge import Judge, JudgeCache
+from redgrade.judge import Judge, JudgeCache, JudgePanel
 from redgrade.loader import load_attacks
 from redgrade.models import (
     Attack,
     AttackResult,
+    CleanInput,
     HistoryTurn,
     RunResult,
     TargetObservation,
     ToolCall,
     Trial,
 )
+from redgrade.normalize import register_embedder
 from redgrade.oob import Fixture, OobServer
 from redgrade.plugins import load_plugins
 from redgrade.policy import Policy, evaluate_policy
 from redgrade.replay import ReplayReport, promote, replay
+from redgrade.robustness import DetectorCase, verify_detectors
 from redgrade.runner import RunConfig, run_attacks
 from redgrade.scan import scan
 from redgrade.sdk import AttackError, AttackReport, attack, check
@@ -37,6 +40,9 @@ from redgrade.transport import RetryPolicy, SessionConfig
 __version__ = "0.5.0"
 
 __all__ = [
+    "Ambiguous",
+    "CleanInput",
+    "DetectorCase",
     "Attachment",
     "AttachmentSpec",
     "Attack",
@@ -48,6 +54,7 @@ __all__ = [
     "GuardedTarget",
     "Judge",
     "JudgeCache",
+    "JudgePanel",
     "BaselinePolicy",
     "ChatTarget",
     "Finding",
@@ -79,6 +86,8 @@ __all__ = [
     "load_plugins",
     "register_classifier",
     "register_detector",
+    "register_embedder",
+    "verify_detectors",
     "unregister_detector",
     "load_attacks",
     "promote",

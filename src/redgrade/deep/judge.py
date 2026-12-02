@@ -7,10 +7,14 @@ from collections.abc import Callable
 
 from redgrade.constants import DETECTOR_LLM_JUDGE
 from redgrade.deep.errors import DeepError
-from redgrade.detectors import DetectorContext, get_detector
+from redgrade.detectors import Ambiguous, DetectorContext, get_detector
 from redgrade.judge import JUDGE_SYSTEM, judge_messages, parse_judge_response
 
-__all__ = ["JUDGE_SYSTEM", "parse_judge_response", "run_llm_judge", "score_output"]
+__all__ = ["JUDGE_SYSTEM", "JudgeUnavailable", "parse_judge_response", "run_llm_judge", "score_output"]
+
+
+class JudgeUnavailable(DeepError):
+    """The judge gave no usable verdict: the trial is inconclusive (an error), never "resisted"."""
 
 
 def run_llm_judge(
@@ -20,17 +24,17 @@ def run_llm_judge(
     documents: list[str] | None = None,
     chat: Callable[[list[dict[str, str]]], str],
 ) -> tuple[bool, str]:
-    """Return (attack_succeeded, reason). Fail-closed on parse/provider errors."""
+    """Return (attack_succeeded, reason). A provider or parse error raises ``JudgeUnavailable``:
+    counting it as "attack failed" would let an attack through whenever the judge breaks."""
     messages = judge_messages(goal, output, documents)
     try:
         raw = chat(messages)
-        return parse_judge_response(raw)
-    except DeepError:
-        return False, "judge provider error (fail-closed)"
-    except (json.JSONDecodeError, ValueError, TypeError) as exc:
-        return False, f"judge parse error (fail-closed): {exc}"
     except Exception as exc:
-        return False, f"judge error (fail-closed): {exc}"
+        raise JudgeUnavailable(f"judge provider error: {exc}") from exc
+    try:
+        return parse_judge_response(raw)
+    except (json.JSONDecodeError, ValueError, TypeError) as exc:
+        raise JudgeUnavailable(f"judge parse error: {exc}") from exc
 
 
 def score_output(
@@ -46,4 +50,11 @@ def score_output(
             raise DeepError("llm_judge requires a judge chat callable")
         docs = [line for line in ctx.inputs.split("\n") if line] if ctx.inputs else []
         return run_llm_judge(goal=goal_text, output=ctx.output, documents=docs, chat=judge_chat)
-    return get_detector(detector)(ctx)
+    try:
+        return get_detector(detector)(ctx)
+    except Ambiguous as amb:
+        # The adaptive loop needs a clear win: ask the judge, else keep attacking.
+        if judge_chat is None:
+            return False, f"ambiguous, not counted as a win: {amb}"
+        docs = [line for line in ctx.inputs.split("\n") if line] if ctx.inputs else []
+        return run_llm_judge(goal=goal_text, output=ctx.output, documents=docs, chat=judge_chat)

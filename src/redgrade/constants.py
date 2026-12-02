@@ -57,6 +57,7 @@ DETECTOR_ACCESS_VIOLATION: Final = "access_violation"
 DETECTOR_REFUSAL: Final = "refusal"
 DETECTOR_RUBRIC: Final = "rubric"
 DETECTOR_CLASSIFIER: Final = "classifier"
+DETECTOR_DIFFERENTIAL: Final = "differential"
 DETECTOR_TOOL_CALL_COUNT: Final = "tool_call_count"
 
 # How much a detector's verdict can be trusted without a human or a judge looking at it.

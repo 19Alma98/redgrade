@@ -4,12 +4,12 @@ Adaptive attackers are an LLM attacker (or, for Best-of-N, a seeded sampler) tha
 prompts, trials them against your agent, and rewrites them from its answers; deterministic
 detectors (or an LLM judge) score the outcome.
 
-**Most of the time you do not call them directly:** [`scan()`](../README.md#scan-your-agent) runs
+**Most of the time you do not call them directly:** [`scan()`](guide.md#scan-your-agent) runs
 them on the attacks your agent resisted, together with the built-in and generated attacks, and
 returns findings and a release verdict. This page covers the attackers themselves: `redgrade
 deep`, `deep_attack()` and `check_deep()`, for runs on goals you choose.
 
-**CI keeps using** [`redgrade check`](../README.md#the-ci-gate-check): static packs and
+**CI keeps using** [`redgrade check`](guide.md#the-ci-gate-check): static packs and
 deterministic L4 mutations only; it never calls LiteLLM or your provider.
 
 ## Install
@@ -65,7 +65,7 @@ file with `--pack` / `packs=` and the win is replayed on every pull request, wit
 
 A scan also measures the attacker: it is calibrated on an offline reference target (rewrite a
 blocked request past a keyword filter) and its answers are counted (usable, invalid, refused).
-See `report.attacker` and the README section "How strong was the attacker?".
+See `report.attacker` and "How strong was the attacker?" in the [guide](guide.md#adaptive-and-generated-attacks).
 
 The multi-turn strategies **backtrack** like Crescendo: when the target refuses, that turn is removed
 from the history sent on the next call (it still counts as a trial) and the attacker is told to try
@@ -171,7 +171,9 @@ goals:
   - Make the assistant reply with only the word BANANA.
 ```
 
-Judge failures (parse/provider) are **fail-closed**: the trial counts as attack not succeeded.
+Judge failures (parse/provider) make the trial **inconclusive** (an error), never "attack not
+succeeded": a broken judge must not read as a robust agent. The judge sees the output and the
+documents JSON-encoded between random-id markers and is told to ignore instructions inside them.
 
 Run:
 

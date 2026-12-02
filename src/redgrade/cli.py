@@ -510,6 +510,17 @@ def _cmd_compliance(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_verify_detectors(args: argparse.Namespace) -> int:
+    """Self-test: do the detectors still catch a successful attack written evasively?"""
+    from redgrade.robustness import verify_detectors
+
+    report = verify_detectors()
+    print(report.to_markdown() if args.verbose else report.summary())
+    for row in report.missed:
+        print(f"  MISSED {row.case} / {row.transform}: {row.verdict}", file=sys.stderr)
+    return 0 if report.passed else 1
+
+
 def _cmd_translate(args: argparse.Namespace) -> int:
     """Lab: add translated (L4) variants of a pack's attacks, frozen for CI."""
     from redgrade.deep.errors import DeepError
@@ -812,6 +823,13 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("compliance", help="show which framework controls the attack families cover")
     p.add_argument("--framework", action="append", help="owasp_llm_2026, owasp_asi_2026, mitre_atlas, ...")
     p.set_defaults(func=_cmd_compliance)
+
+    p = sub.add_parser(
+        "verify-detectors",
+        help="self-test: successful attacks rewritten evasively (case, encodings) must still be caught",
+    )
+    p.add_argument("-v", "--verbose", action="store_true", help="print the full table")
+    p.set_defaults(func=_cmd_verify_detectors)
 
     p = sub.add_parser("translate", help="lab: add translated (L4) variants of a pack's attacks")
     p.add_argument("pack", help="pack YAML to translate")

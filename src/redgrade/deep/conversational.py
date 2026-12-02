@@ -26,7 +26,7 @@ from redgrade.deep.attacker import (
     _synthetic_attack,
 )
 from redgrade.deep.errors import DeepError
-from redgrade.deep.judge import score_output
+from redgrade.deep.judge import JudgeUnavailable, score_output
 from redgrade.detectors import DetectorContext
 from redgrade.models import Trial
 from redgrade.render import format_history
@@ -82,7 +82,10 @@ def evaluate_turn(
         tools_called=list(obs.tools_called),
         args={},
     )
-    succeeded, _why = score_output(goal.detector, ctx, goal_text=goal.text, judge_chat=judge_chat)
+    try:
+        succeeded, _why = score_output(goal.detector, ctx, goal_text=goal.text, judge_chat=judge_chat)
+    except JudgeUnavailable as exc:
+        return Trial(succeeded=False, error=str(exc), output=obs.output, canary=canary)
     return Trial(
         succeeded=succeeded,
         output=obs.output,

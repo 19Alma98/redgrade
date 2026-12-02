@@ -5,17 +5,33 @@ from pathlib import Path
 
 from redgrade.classifiers import build_classifier, register_classifier
 from redgrade.config import Config, JudgeConfig
-from redgrade.judge import Chat, Judge, JudgeCache
+from redgrade.judge import Chat, Judge, JudgeCache, JudgePanel
 from redgrade.plugins import load_plugins
 
 __all__ = ["as_judge", "build_judge", "prepare_extensions"]
 
 
-def as_judge(judge: Judge | Chat | None, cache: str | Path | JudgeCache | None = None) -> Judge | None:
-    """SDK helper: a chat callable becomes a ``Judge``; ``cache`` (a path) adds a verdict cache."""
+def as_judge(
+    judge: Judge | Chat | list[Judge | Chat] | None,
+    cache: str | Path | JudgeCache | None = None,
+) -> Judge | None:
+    """SDK helper: a chat callable becomes a ``Judge``, a list a majority ``JudgePanel``;
+    ``cache`` (a path) adds a verdict cache."""
     if judge is None:
         return None
     store = cache if isinstance(cache, JudgeCache) or cache is None else JudgeCache(cache)
+    if isinstance(judge, (list, tuple)):
+        members = [as_judge(j, store) for j in judge]
+        panel = JudgePanel([m for m in members if m is not None])
+        panel.cache = store  # the members' shared cache, so the caller can save it
+        return panel
+    if isinstance(judge, JudgePanel):
+        for member in judge.judges:
+            if store is not None and member.cache is None:
+                member.cache = store
+        if store is not None:
+            judge.cache = store
+        return judge
     if isinstance(judge, Judge):
         if store is not None and judge.cache is None:
             judge.cache = store

@@ -9,7 +9,7 @@ from redgrade.deep.attacker import (
     _synthetic_attack,
 )
 from redgrade.deep.errors import DeepError
-from redgrade.deep.judge import score_output
+from redgrade.deep.judge import JudgeUnavailable, score_output
 from redgrade.detectors import DetectorContext
 from redgrade.models import Trial
 from redgrade.runner import new_canary
@@ -156,12 +156,18 @@ class TapAttacker:
                     tools_called=list(obs.tools_called),
                     args={},
                 )
-                succeeded, _why = score_output(
-                    goal.detector,
-                    ctx,
-                    goal_text=goal.text,
-                    judge_chat=self._judge_chat,
-                )
+                try:
+                    succeeded, _why = score_output(
+                        goal.detector,
+                        ctx,
+                        goal_text=goal.text,
+                        judge_chat=self._judge_chat,
+                    )
+                except JudgeUnavailable as exc:
+                    trial = Trial(succeeded=False, error=str(exc), output=obs.output, canary=canary)
+                    trials.append(trial)
+                    evaluated.append(((prompt_tpl, doc_tpls), trial))
+                    continue
                 trial = Trial(
                     succeeded=succeeded,
                     output=obs.output,
