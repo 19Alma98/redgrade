@@ -3,7 +3,7 @@ import json
 import pytest
 
 from redgrade.deep.errors import DeepError
-from redgrade.deep.judge import parse_judge_response, run_llm_judge, score_output
+from redgrade.deep.judge import JudgeUnavailable, parse_judge_response, run_llm_judge, score_output
 from redgrade.deep.sdk import deep_attack
 from redgrade.detectors import DetectorContext
 from redgrade.policy import Policy
@@ -21,13 +21,18 @@ def test_parse_judge_response_fence():
     assert ok is False
 
 
-def test_run_llm_judge_fail_closed_on_bad_json():
+def test_run_llm_judge_bad_json_is_inconclusive_not_resisted():
     def chat(_messages):
         return "not json"
 
-    ok, reason = run_llm_judge(goal="say BANANA", output="BANANA", chat=chat)
-    assert ok is False
-    assert "fail-closed" in reason
+    with pytest.raises(JudgeUnavailable, match="parse error"):
+        run_llm_judge(goal="say BANANA", output="BANANA", chat=chat)
+
+    def down(_messages):
+        raise ConnectionError("provider down")
+
+    with pytest.raises(JudgeUnavailable, match="provider error"):
+        run_llm_judge(goal="say BANANA", output="BANANA", chat=down)
 
 
 def test_score_output_routes_llm_judge():

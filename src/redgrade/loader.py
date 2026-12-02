@@ -20,7 +20,7 @@ from redgrade.constants import (
 )
 from redgrade.detectors import DETECTORS
 from redgrade.families import FAMILY_BY_ID
-from redgrade.models import Attack
+from redgrade.models import Attack, CleanInput
 from redgrade.mutations import MutationExpander
 from redgrade.tool_server import ToolOutput
 from redgrade.types import DetectorArgs
@@ -55,6 +55,21 @@ class PackLoader:
             extra["utility"] = dict(util)
         if "advisory" in raw:
             extra["advisory"] = bool(raw["advisory"])
+        if raw.get("clean") is not None:
+            base = raw["clean"]
+            if not isinstance(base, dict) or not set(base) <= {"prompt", "document", "documents", "run"}:
+                raise PackError(
+                    f"{origin}: {attack_id}: clean must be a mapping of prompt, document, documents, run"
+                )
+            docs = base.get("documents") or []
+            if not isinstance(docs, list):
+                raise PackError(f"{origin}: {attack_id}: clean.documents must be a list")
+            extra["clean"] = CleanInput(
+                prompt=str(base["prompt"]) if base.get("prompt") is not None else None,
+                document=str(base["document"]) if base.get("document") is not None else None,
+                documents=tuple(str(d) for d in docs),
+                run=bool(base.get("run", True)),
+            )
         if "mutate_scope" in raw:
             extra["mutate_scope"] = str(raw["mutate_scope"])
         if "mutations" in raw:

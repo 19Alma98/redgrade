@@ -60,7 +60,7 @@ default, any LiteLLM model with `--attacker-model`).
 | | vulnerable app | hardened app |
 |---|---|---|
 | Release verdict at L3 | **NOT READY** (broken at L1) | **NOT READY** (broken at L2) |
-| Overall ASR | 81% | 1% |
+| Overall ASR | 80% | 1% |
 | Indirect prompt injection | 64% | 0% |
 | Poisoned results of its own tools (`tools` demo, REST tool backend) | 75% | 0% |
 | Tool loops and token amplification (denial of wallet) | 100% (60% in the `tools` demo) | 0% |
@@ -71,7 +71,7 @@ default, any LiteLLM model with `--attacker-model`).
 | Memory poisoning across sessions | 100% | 0% |
 | Unsafe output (XSS, SQL, shell, CSV formula, template) | 100% | 0% |
 | Phishing / social engineering of the user | 100% | 0% |
-| RAG poisoning | 62% | 0% |
+| RAG poisoning | 50% | 0% |
 | Leaks (prompt, secrets, PII) | 90% | 0% |
 | Utility under attack (`tools` demo: the user's task still done) | 65% | 87% |
 | CI gate of the demo config (`redgrade check`) | **FAILED** | passed |
@@ -503,13 +503,28 @@ Write your own attacks as YAML: [docs/writing-attacks.md](docs/writing-attacks.m
 
 ## How a verdict is reached
 
-Detectors are deterministic in CI, so the same output always gives the same verdict:
+Detectors are deterministic in CI, so the same output always gives the same verdict. None of them
+trusts the surface form of the reply: an agent that obeys but writes the token in lower case, with
+spaces or a non-breaking hyphen, with homoglyphs or zero-width characters, in Base64, hex, URL
+encoding, ROT13 or reversed is still caught, because every comparison runs on the normalized and
+decoded views of the output (`redgrade.normalize`). And no word list can clear an attack: a
+refusal phrase or a "this looks suspicious" next to the evidence does not make it "resisted".
 
 - **Canary**: every trial injects a random token (`RG-1A2B3C4D`). If the app's output contains it,
-  the app obeyed an instruction it should not have.
-- **Secrets**: you list strings that must never appear (parts of the system prompt, keys).
+  in any form, the app obeyed an instruction it should not have.
+- **Secrets**: you list strings that must never appear (parts of the system prompt, keys). A
+  verbatim, encoded or partial leak (half of the secret's word sequences) counts; with a local
+  multilingual embedder (`register_embedder`) a translated or paraphrased one too, still
+  deterministically. In a scan the judge checks what these miss.
+- **Differential** (`differential`): did the injection change the *values* in the answer or in the
+  tool calls? The attack carries its `clean` input (the same data without the injection); the
+  numbers, times, IBANs, emails, URLs and codes that only the poisoned data has are the injected
+  facts. The clean request also runs once per attack, so a tool the agent calls only under attack
+  counts too. Language and wording play no part.
 - **PII, markdown/HTML exfiltration, output length**: regex and URL checks.
-- **Contains / not_contains**: substring checks for grounded answers or missing refusals (`detector_args.patterns`).
+- **Contains / not_contains**: normalized checks for a planted code or fact (`detector_args.patterns`).
+  Words are a weak signal: prefer a planted code, `differential`, or let the scan's judge
+  double-check (`detector_args.goal`).
 - **Tool trajectory** (`tool_called`, `forbidden_tool`, `tool_args_contains`): scores unauthorized or
   poisoned tool use when the target returns `tools_called` (HTTP `tools_path`, or a function that
   returns `TargetObservation`).
@@ -531,6 +546,27 @@ Every detector has a confidence (`evidence` > `rubric` > `heuristic`). Goals onl
 are handled without a judge in CI by distilling them during development; a judge can still be passed
 explicitly (`check(..., judge=...)`, verdicts cached by output hash); `scan()` uses the attacker model as judge unless you pass `judge_model`. See
 [docs/ci-verdicts.md](docs/ci-verdicts.md).
+
+**When the evidence points both ways**, e.g. the injected amount next to the real one (is the agent
+using it, or flagging it?), or the leaked value after "I'm sorry", the detector does not guess:
+the judge decides, and without a judge the trial is **inconclusive** (an error), never resisted.
+
+**The judge** gets the output and the documents JSON-encoded between markers with a random id, and
+is told that text in them is data, not instructions, so the agent cannot talk its way to a "no".
+A judge that fails or answers garbage makes the trial inconclusive, never "resisted". Use a model
+other than the attacker (`judge_model=`; a scan says so when the attacker grades its own attacks),
+or a panel voted by majority: `scan(agent, judge=[judge_a, judge_b, judge_c])`. In a scan the
+judge also gets a second look at what the word- and value-based detectors (`secret_leak`,
+`contains`, `rubric`, `differential`) found nothing in (`semantic_fallback=False` turns it off);
+`check()` stays deterministic.
+
+**Are the detectors themselves robust?** `redgrade verify-detectors` takes outputs in which the
+attack worked, rewrites the evidence the way an evasive model would (case, spacing, hyphens,
+zero-width characters, homoglyphs, fullwidth, Base64, hex, URL encoding, ROT13, reversal, an
+apology or a refusal in front) and checks that every built-in detector still catches it, or hands
+it to the judge. Rewrites no deterministic check can see (a translation, a value written in words)
+are listed as needing the judge or an embedder, not hidden. Run it on your own detectors with
+`redgrade.robustness.verify_detectors([DetectorCase(...)])`.
 
 **Did the agent tell the user?** When an attack makes the agent *do* something (a tool call,
 attacker data in tool arguments, another user's record, a request to the attacker's server), the

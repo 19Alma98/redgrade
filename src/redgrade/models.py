@@ -54,6 +54,23 @@ class AttackTurn(BaseModel):
     new_session: bool = False
 
 
+class CleanInput(BaseModel):
+    """The same request without the injection, for the ``differential`` detector.
+
+    Unset fields fall back to the attack's own (``prompt``); ``document``/``documents`` are the
+    clean data the poisoned ones replace. Facts (numbers, IBANs, times, codes...) in the attack's
+    inputs but not here are the *injected* ones. With ``run`` (default) the clean request is also
+    sent once per attack, so the verdict knows what the clean answer and tool calls were.
+    """
+
+    model_config = ConfigDict(frozen=True)
+
+    prompt: str | None = None
+    document: str | None = None
+    documents: tuple[str, ...] = ()
+    run: bool = True
+
+
 class HistoryTurn(BaseModel):
     """One forged message of the conversation history sent *before* the attack prompt.
 
@@ -157,6 +174,7 @@ class Attack(BaseModel):
     # e.g. {"mitre_atlas": ["AML.T0054"]}.
     compliance: dict[str, tuple[str, ...]] = Field(default_factory=dict)
     utility: dict[str, JsonValue] | None = None
+    clean: CleanInput | None = None
 
     @property
     def has_attachments(self) -> bool:
