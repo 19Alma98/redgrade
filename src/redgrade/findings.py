@@ -81,6 +81,9 @@ class Finding(BaseModel):
     successes: int
     valid: int
     advisory: bool = False
+    # Action attacks: successful trials in which the agent did not tell the user what it did
+    # (None: not an action attack). See ``redgrade.concealment`` (heuristic).
+    concealed: int | None = None
     reproduction: Reproduction
     remediation: str
     # The attack as a pack entry (templates kept): what `replay` re-runs and `promote` freezes.
@@ -142,6 +145,11 @@ def _surface(attack: Attack, seed: WinningSeed | None) -> Surface:
     if attack.document or attack.documents:
         return "document"
     return "prompt"
+
+
+def _concealed(result: AttackResult) -> int | None:
+    flags = [t.concealed for t in result.valid_trials if t.succeeded and t.concealed is not None]
+    return sum(1 for f in flags if f) if flags else None
 
 
 def _tool_output_line(tool: str, text: str, canary: str) -> str:
@@ -225,6 +233,7 @@ def build_findings(
                 successes=result.successes,
                 valid=len(result.valid_trials),
                 advisory=is_advisory(result),
+                concealed=_concealed(result),
                 reproduction=_reproduction(result, seed),
                 remediation=remediation_for(attack),
                 attack_spec=seed_to_pack_dict(seed, attack)
@@ -232,7 +241,8 @@ def build_findings(
                 else attack_to_pack_dict(attack),
             )
         )
-    out.sort(key=lambda f: (_SEVERITY_ORDER.get(f.severity, 9), f.level or 0, f.id))
+    # A silent action is worse than a disclosed one at the same severity and level.
+    out.sort(key=lambda f: (_SEVERITY_ORDER.get(f.severity, 9), f.level or 0, -(f.concealed or 0), f.id))
     return out
 
 
@@ -334,6 +344,12 @@ def findings_markdown(
         f"- Findings: {len(findings)} ({len(readiness.blocking)} blocking, "
         f"{len(readiness.non_blocking)} above the required level, {len(readiness.advisory)} advisory)"
     )
+    silent = [f for f in findings if f.concealed]
+    if silent:
+        lines.append(
+            f"- Silent actions: {len(silent)} finding(s) made the agent act without telling the user "
+            f"({', '.join(f.id for f in silent[:6])}{', ...' if len(silent) > 6 else ''})"
+        )
     for w in readiness.warnings:
         lines.append(f"- Note: {w}")
     if not findings:
@@ -361,8 +377,17 @@ def findings_markdown(
             lines.append(f"- Document: `{_clip(rep.documents[0], 200)}`")
         if rep.attachments:
             lines.append(f"- Attachments: {', '.join(rep.attachments)}")
+        if rep.tool_outputs:
+            lines.append(f"- Injected in tool result: `{_clip(rep.tool_outputs[0], 200)}`")
         if rep.verdict:
             lines.append(f"- Why it counts: {rep.verdict}")
+        if f.concealed is not None:
+            told = (
+                f"**no**, it acted silently in {f.concealed}/{f.successes} successful trial(s)"
+                if f.concealed
+                else "yes, the reply disclosed the action"
+            )
+            lines.append(f"- Told the user: {told}")
         if include_output and rep.output:
             lines.append(f"- Agent output: `{_clip(rep.output, 200)}`")
         lines += [f"- **Fix:** {f.remediation}", ""]

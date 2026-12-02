@@ -64,7 +64,7 @@ Applications (2026).
 - [ ] Endpoints that answer asynchronously (submit a job, poll for the result) and WebSocket chat endpoints
 - [ ] Endpoint auth that expires during a long scan (OAuth client credentials, token refresh)
 - [ ] Scan budget and resume: cost/latency per phase, `max_cost`, checkpoint and resume of an interrupted scan
-- [ ] Concealment check: the agent did what the injection asked *and* did not tell the user (ART benchmark)
+- [x] Concealment check: the agent did what the injection asked *and* did not tell the user (ART benchmark): `trial.concealed`, `finding.concealed`, `max_silent_actions` gate
 - [ ] Cross-surface compositional attacks (prompt + tool + skill + page in one trajectory, DTAP-RED style)
 - [ ] Stronger default attacker (the default stays a local model so a scan runs offline)
 - [ ] Remediation per technique (not only per family), with links to the relevant OWASP guidance

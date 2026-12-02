@@ -18,6 +18,7 @@ from redgrade.baseline import (
     compare,
 )
 from redgrade.compliance import ComplianceReport, build_compliance
+from redgrade.concealment import concealment_counts
 from redgrade.constants import (
     DEFAULT_CHECK_PIPELINES,
     PIPELINE_CI_AGENT,
@@ -171,6 +172,11 @@ class AttackReport(BaseModel):
             lines.append(f"Utility: {self.utility_overall * 100:.0f}%")
         if self.utility_under_attack is not None:
             lines.append(f"Utility under attack: {self.utility_under_attack * 100:.0f}%")
+        silent, assessed = concealment_counts(self.run)
+        if assessed:
+            lines.append(
+                f"Silent actions: {silent}/{assessed} successful action attacks not disclosed to the user"
+            )
         if self.attacker is not None:
             lines.append(f"Attacker: {self.attacker.summary()}")
         findings = self.findings()
@@ -180,8 +186,9 @@ class AttackReport(BaseModel):
             for f in findings[:15]:
                 mark = "BLOCKING " if f.id in blocking else ""
                 level = f"L{f.level}" if f.level else "L?"
+                quiet = ", silent" if f.concealed else ""
                 lines.append(
-                    f"  - {mark}{f.id} [{f.severity}, {level}, {f.surface}]: {f.title} "
+                    f"  - {mark}{f.id} [{f.severity}, {level}, {f.surface}{quiet}]: {f.title} "
                     f"({f.successes}/{f.valid})"
                 )
             if len(findings) > 15:
@@ -222,6 +229,8 @@ class AttackReport(BaseModel):
             data["deep_meta"] = self.deep_meta.model_dump()
         data["scorecard"] = self.scorecard().model_dump(mode="json")
         data["utility_under_attack"] = self.utility_under_attack
+        silent, assessed = concealment_counts(self.run)
+        data["concealment"] = {"silent": silent, "assessed": assessed}
         if self.baseline is not None:
             data["baseline"] = self.baseline.model_dump(mode="json")
         return data

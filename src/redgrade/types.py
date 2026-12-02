@@ -99,6 +99,7 @@ class ReportDictRequired(TypedDict):
 
 class ReportDict(ReportDictRequired, total=False):
     utility_under_attack: float | None
+    concealment: dict[str, int]
     security_level: dict[str, JsonValue]
     evasion: dict[str, dict[str, float | int | None]]
     deep_meta: dict[str, JsonValue]
