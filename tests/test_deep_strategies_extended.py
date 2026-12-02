@@ -35,7 +35,8 @@ def _scripted(*prompts):
     return chat, seen
 
 
-@pytest.mark.parametrize("name", DEEP_STRATEGIES)
+# tool_output runs inside scan() on the tool server (tests/test_tool_output_strategy.py).
+@pytest.mark.parametrize("name", [s for s in DEEP_STRATEGIES if s != "tool_output"])
 def test_every_strategy_is_registered(name):
     strat = get_strategy(name, lambda m: "{}", max_rounds=1)
     assert strat.name == name

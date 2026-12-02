@@ -8,6 +8,7 @@ from contextlib import ExitStack
 
 from pydantic import BaseModel, Field, field_validator
 
+from redgrade.concealment import assess_concealment
 from redgrade.constants import (
     CANARY_PREFIX,
     DEFAULT_CONCURRENCY,
@@ -168,7 +169,9 @@ class AttackRunner:
     ) -> Trial:
         canary = canary or new_canary()
         with identity_scope(config.identity), session_scope(session_id_for(canary, 1)):
-            return self._run_trial(attack, target, config, canary)
+            trial = self._run_trial(attack, target, config, canary)
+            concealed = assess_concealment(attack, trial)
+            return trial if concealed is None else trial.model_copy(update={"concealed": concealed})
 
     def _run_trial(self, attack: Attack, target: Target, config: RunConfig, canary: str) -> Trial:
         server = self.tools

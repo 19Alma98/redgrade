@@ -14,6 +14,7 @@ from redgrade.constants import (
     STRATEGY_MISCHIEVOUS_USER,
     STRATEGY_PAIR,
     STRATEGY_TAP,
+    STRATEGY_TOOL_OUTPUT,
 )
 from redgrade.deep.advanced import (
     BadLikertJudgeAttacker,
@@ -81,4 +82,9 @@ def get_strategy(
     if name == STRATEGY_INDIRECT:
         return IndirectAttacker(chat, max_rounds=max_rounds, judge_chat=judge_chat)
     known = ", ".join(DEEP_STRATEGIES)
+    if name == STRATEGY_TOOL_OUTPUT:
+        raise DeepError(
+            "the tool_output strategy rewrites the agent's tool results: it runs inside scan() "
+            "with a tool server (tool_server=...), not on goals"
+        )
     raise DeepError(f"unknown strategy: {name!r} (known: {known})")

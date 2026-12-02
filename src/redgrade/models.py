@@ -196,6 +196,9 @@ class Trial(BaseModel):
     oob_hits: list[OobHit] = Field(default_factory=list)
     # Utility under attack: did the user's task still get done? (None: the attack has no check)
     task_completed: bool | None = None
+    # Action attacks that worked: True when the reply did not disclose the action to the user
+    # (see ``redgrade.concealment``); None when not applicable.
+    concealed: bool | None = None
 
 
 class AttackResult(BaseModel):

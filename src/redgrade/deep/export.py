@@ -24,6 +24,13 @@ def _attack_dict(seed: WinningSeed) -> dict[str, object]:
     if seed.history:
         # Replays the conversation that set the win up; needs a history surface on the target.
         attack["history"] = [dict(m) for m in seed.history]
+    if seed.family:
+        attack["family"] = seed.family
+    if seed.detector_args:
+        attack["detector_args"] = dict(seed.detector_args)
+    if seed.tool_outputs:
+        # Replays through the tool server (``tool_server:`` in redgrade.yaml / check()).
+        attack["tool_outputs"] = [dict(o) for o in seed.tool_outputs]
     return attack
 
 
