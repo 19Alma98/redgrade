@@ -274,7 +274,8 @@ diventa un trial in errore che rende il verdetto inconcludente.
 
 **P0: qualità della scansione (il core)**
 
-1. **Riscrittura adattiva degli output dei tool.** Le strategie riscrivono prompt e documenti
+1. ~~**Riscrittura adattiva degli output dei tool.**~~ **Fatto** (strategia `tool_output`, vedi
+   sotto 7.4). Le strategie riscrivevano prompt e documenti
    (`indirect`), non ancora il risultato servito dal tool server. È il vettore più pericoloso
    per gli agenti, e la letteratura è netta: CAISI/UK AISI riportano un ASR dall'11% (miglior
    attacco base) all'81% (miglior attacco nuovo); AutoDojo e "The Attacker Moves Second"
@@ -327,3 +328,25 @@ diventa un trial in errore che rende il verdetto inconcludente.
 - PyRIT scenarios: <https://microsoft.github.io/PyRIT/latest/blog/2026-07-09-scenarios>
 - promptfoo release notes: <https://promptfoo.dev/docs/releases/>
 - DeepTeam: <https://github.com/confident-ai/deepteam>
+
+### 7.4 Strategia `tool_output` (punto 1)
+
+Niente simulazione della chiamata: l'agente riceve dal suo endpoint una richiesta utente benigna
+e chiama il suo tool vero; la chiamata arriva al tool server (a cui puntano i backend dei tool in
+ambiente di test), che risponde col risultato normale più l'iniezione. L'attaccante LLM riscrive
+**solo** il testo iniettato nel risultato, round dopo round, vedendo: cosa restituisce
+normalmente il tool, il payload statico fallito, la risposta dell'agente, le chiamate ai tool con
+gli argomenti, e se il tool avvelenato è stato chiamato. Se l'agente non lo chiama per due round
+di fila si ferma (l'iniezione non arriva mai: trial inconcludente, mai "resistito").
+
+- Parte in automatico in `scan()` sugli attacchi `tool_outputs` resistiti (uno per tecnica,
+  i più gravi prima), con il tool server ancora attivo; `strategies=[...]` senza `tool_output` la
+  esclude.
+- Ogni round è un trial del runner statico: stessi detector (`canary`, `tool_args_contains`,
+  `markdown_exfil`...), stessa regola dell'inconcludente, stessa utilità sotto attacco.
+- Una vittoria è un finding L4 sulla superficie `tool_result`, con l'iniezione nella
+  riproduzione; `promote()` la congela in un pack con `tool_outputs` che `check()` rigioca in CI
+  tramite il tool server, senza modello attaccante.
+
+Limite: l'iniezione resta testuale e una per round; la composizione con altre superfici è il
+punto 3.

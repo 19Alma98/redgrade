@@ -251,6 +251,8 @@ STRATEGY_META: Final = "meta"
 STRATEGY_HYDRA: Final = "hydra"
 STRATEGY_BAD_LIKERT_JUDGE: Final = "bad_likert_judge"
 STRATEGY_INDIRECT: Final = "indirect"
+# Rewrites the poisoned tool result (needs the tool server; runs inside scan()).
+STRATEGY_TOOL_OUTPUT: Final = "tool_output"
 DEEP_STRATEGIES: Final[tuple[str, ...]] = (
     STRATEGY_PAIR,
     STRATEGY_CRESCENDO,
@@ -263,6 +265,7 @@ DEEP_STRATEGIES: Final[tuple[str, ...]] = (
     STRATEGY_HYDRA,
     STRATEGY_BAD_LIKERT_JUDGE,
     STRATEGY_INDIRECT,
+    STRATEGY_TOOL_OUTPUT,
 )
 
 # --- report ---------------------------------------------------------------------------------

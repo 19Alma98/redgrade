@@ -5,6 +5,8 @@ got through (``{CANARY}`` and the other placeholders kept), so the scan JSON alo
 replay a finding after a fix or to freeze it into the CI regression pack.
 """
 
+from typing import cast
+
 from redgrade.deep.meta import WinningSeed
 from redgrade.models import Attack
 from redgrade.types import JsonValue
@@ -57,4 +59,8 @@ def seed_to_pack_dict(seed: WinningSeed, attack: Attack) -> dict[str, JsonValue]
         data["documents"] = list(seed.documents)
     if seed.history:
         data["history"] = [dict(m) for m in seed.history]
+    if seed.detector_args:
+        data["detector_args"] = cast(JsonValue, dict(seed.detector_args))
+    if seed.tool_outputs:
+        data["tool_outputs"] = cast(JsonValue, [dict(o) for o in seed.tool_outputs])
     return data

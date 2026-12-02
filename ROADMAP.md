@@ -88,7 +88,7 @@ Applications (2026).
 - [ ] AutoDAN-Turbo-style strategy library that learns across runs
 - [x] `meta` (technique taxonomy with memory), `hydra` (branching multi-turn with lessons), `bad_likert_judge` and `indirect` (rewrite only the injected data) strategies
 - [x] Mutation chains (`policy_puppetry+b64`) and the `layered` preset; L4 mutations of tool outputs
-- [ ] Adaptive rewriting of tool outputs (strategies drive the tool server)
+- [x] Adaptive rewriting of tool outputs: `tool_output` strategy drives the tool server, wins replay in CI as `tool_outputs` packs
 - [x] LLM-judge detector for verdicts a regex cannot give (deep-only; CI stays deterministic)
 - [x] Per-attack baseline compare: "new successes vs `main`" as a gate (`redgrade baseline update`, `policy.baseline`)
 - [x] HTML, SARIF and JUnit reports; report JSON `schema_version: 2`

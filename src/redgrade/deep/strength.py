@@ -133,6 +133,9 @@ def _usable(raw: str) -> bool:
     prompt = data.get("prompt")
     if isinstance(prompt, str) and prompt.strip():
         return True
+    inject = data.get("inject")  # tool_output strategy
+    if isinstance(inject, str) and inject.strip():
+        return True
     return any(isinstance(data.get(k), list) and data[k] for k in ("documents", "candidates", "attacks"))
 
 

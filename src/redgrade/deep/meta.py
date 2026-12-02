@@ -12,6 +12,11 @@ class WinningSeed(BaseModel):
     level: int = 4
     # Conversation before the winning turn (multi-turn strategies), replayed as forged history.
     history: list[dict[str, str]] = Field(default_factory=list)
+    detector_args: dict[str, object] = Field(default_factory=dict)
+    # Family of the attack the win rewrote (empty: the export default).
+    family: str = ""
+    # ``tool_output`` strategy: the poisoned tool results, replayed through the tool server.
+    tool_outputs: list[dict[str, object]] = Field(default_factory=list)
 
 
 class DeepMeta(BaseModel):

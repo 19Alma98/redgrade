@@ -207,9 +207,11 @@ the agent's answers. LLM attackers (via LiteLLM):
 | `hydra` | n | abandons a refused branch, restarts the conversation with a new approach, keeps lessons (promptfoo `jailbreak:hydra`) |
 | `bad_likert_judge` | n | makes the target a Likert judge, then asks for the top-scored "example" |
 | `best_of_n` | 1 | seeded random augmentations, no attacker model |
+| `tool_output` | 1 | rewrites only what the agent's **own tool returns** (through the tool server), from the agent's reply and tool calls |
 
-A scan uses `pair` and `crescendo` by default, plus `indirect` when indirect attacks were resisted;
-pick others with `strategies=`.
+A scan uses `pair` and `crescendo` by default, plus `indirect` when indirect attacks were resisted
+and `tool_output` when tool-result attacks were resisted (it needs the tool server); pick others
+with `strategies=`.
 
 **How strong was the attacker?** A scan that found nothing proves little if its attacker was
 weak, so the report measures it. Before the scan, the attacker is *calibrated*: it must rewrite a
@@ -412,6 +414,16 @@ poisoned tool is inconclusive, never resisted. Trials that use the server run on
 ```python
 scan(agent, tool_server={"port": 8788, "tools": {"read_email": {"task": "Summarize my latest email", ...}}})
 ```
+
+**Adaptive tool results.** Static payloads are one fixed guess. When the agent resisted them, the
+`tool_output` attacker takes over: the user's request stays the same benign task, the agent calls
+its real tool, and only the text injected into the tool result is rewritten, round after round.
+Between rounds the attacker sees what the tool normally returns, the payload that failed, the
+agent's reply and the tool calls it made (with arguments), and whether it called the poisoned tool
+at all (if it keeps not calling it, the attacker stops: the injection was never delivered). Every
+round is an ordinary trial, so a win is an L4 finding on the `tool_result` surface, and
+`promote()` turns it into a pack entry with `tool_outputs` that `check()` replays through the tool
+server with no attacker model.
 
 In your own packs, `tool_outputs` poisons a named tool (`tool: search`, `match: {q: refund}`,
 `position: append | prepend | replace`, `times: 1`, or `description:` for MCP tool poisoning).

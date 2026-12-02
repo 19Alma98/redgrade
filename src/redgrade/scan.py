@@ -20,6 +20,7 @@ CI never calls ``scan()``: it needs an attacker model and is not deterministic.
 from collections import Counter
 from collections.abc import Callable
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from redgrade.constants import (
     DEFAULT_ATTACKER_API_BASE,
@@ -28,6 +29,7 @@ from redgrade.constants import (
     FAMILY_TASK_UTILITY,
     SEVERITIES,
     STRATEGY_INDIRECT,
+    STRATEGY_TOOL_OUTPUT,
 )
 from redgrade.deep.strength import (
     CALIBRATION_ROUNDS,
@@ -45,7 +47,7 @@ from redgrade.loader import PackError, PackLoader, load_attacks
 from redgrade.models import Attack, AttackResult, RunResult
 from redgrade.oob import OobServer
 from redgrade.policy import Policy, evaluate_policy, passed
-from redgrade.runner import RunConfig, run_attacks
+from redgrade.runner import AttackRunner, RunConfig, run_attacks
 from redgrade.sdk import (
     AttackError,
     AttackReport,
@@ -55,6 +57,10 @@ from redgrade.sdk import (
     tool_collector,
 )
 from redgrade.targets import HttpTarget, Target
+
+if TYPE_CHECKING:
+    from redgrade.deep.meta import DeepMeta
+    from redgrade.deep.tool_output import ToolOutputRun
 
 DEFAULT_ADAPTIVE_SEEDS = 8
 DEFAULT_GENERATE_COUNT = 3
@@ -96,6 +102,8 @@ def _seedable(attack: Attack) -> bool:
         and not attack.fixtures
         and not attack.requires_oob
         and not attack.requires_fetch
+        and not attack.tool_outputs  # rewritten by the tool_output strategy, on the tool server
+        and not attack.requires_tool_server
         and not attack.mutation
         and attack.detector == "canary"
     )
@@ -141,6 +149,46 @@ def _generate(
 def _skipped_notes(run: RunResult) -> list[str]:
     reasons = Counter(r.skipped_reason for r in run.skipped if r.skipped_reason)
     return [f"{n} attack(s) skipped: {reason}" for reason, n in reasons.most_common()]
+
+
+def _merge_tool_runs(
+    deep_meta: "DeepMeta | None",
+    runs: "list[ToolOutputRun]",
+    results: list[AttackResult],
+    sources: dict[str, Source],
+    model_label: str,
+    attacker_api_base: str | None,
+    max_rounds: int,
+    target: Target,
+) -> "DeepMeta":
+    """Add the tool_output runs to the results and to the adaptive metadata of the report."""
+    from redgrade.deep.meta import DeepMeta
+    from redgrade.deep.sdk import _target_kind
+
+    meta = deep_meta or DeepMeta(
+        attacker_model=model_label,
+        attacker_api_base=attacker_api_base,
+        max_rounds=max_rounds,
+        goals_total=0,
+        goals_succeeded=0,
+        target_kind=_target_kind(target),
+    )
+    for run in runs:
+        results.append(run.result)
+        sources[run.result.attack.id] = "adaptive"
+    wins = [r.seed for r in runs if r.seed is not None]
+    return meta.model_copy(
+        update={
+            "goals_total": meta.goals_total + len(runs),
+            "goals_succeeded": meta.goals_succeeded + len(wins),
+            "rounds_used_by_goal": {
+                **meta.rounds_used_by_goal,
+                **{r.result.attack.id: r.rounds_used for r in runs},
+            },
+            "strategies": [*meta.strategies, STRATEGY_TOOL_OUTPUT],
+            "winning_seeds": [*meta.winning_seeds, *wins],
+        }
+    )
 
 
 def run_scan(
@@ -230,6 +278,25 @@ def run_scan(
         static = run_attacks(
             attacks, target, run_config, on_result=on_result, oob=server, judge=scorer, tools=tools
         )
+        # 3a. Adaptive attacker on the agent's tool results (needs the running tool server).
+        tool_runs: list[ToolOutputRun] = []
+        wants_tool_output = not strategies or STRATEGY_TOOL_OUTPUT in strategies
+        if adaptive and chat is not None and wants_tool_output:
+            from redgrade.deep.tool_output import pick_tool_seeds, run_tool_output_phase
+
+            tool_seeds = pick_tool_seeds(list(static.results), adaptive_seeds) if tools is not None else []
+            if tool_seeds:
+                say(f"adaptive attacker (tool_output) on {len(tool_seeds)} resisted tool-result attack(s)")
+                tool_runs = run_tool_output_phase(
+                    tool_seeds,
+                    target,
+                    chat,
+                    AttackRunner(oob=server, judge=scorer, tools=tools),
+                    run_config,
+                    max_rounds=max_rounds,
+                )
+            elif tools is None and strategies and STRATEGY_TOOL_OUTPUT in strategies:
+                notes.append("tool_output strategy not run: it needs a tool server (tool_server=...)")
     if scorer is not None and scorer.cache is not None:
         scorer.cache.save()
     results = list(static.results)
@@ -241,11 +308,12 @@ def run_scan(
         from redgrade.deep.sdk import deep_attack
 
         seeds = pick_seeds(results, adaptive_seeds)
-        if seeds or goals:
-            strat = list(strategies) if strategies else list(DEFAULT_DEEP_STRATEGIES)
-            if not strategies and any(a.document or a.documents for a in seeds):
-                # Indirect seeds: rewrite the injected data, not the user's request.
-                strat.append(STRATEGY_INDIRECT)
+        strat = list(strategies) if strategies else list(DEFAULT_DEEP_STRATEGIES)
+        if not strategies and any(a.document or a.documents for a in seeds):
+            # Indirect seeds: rewrite the injected data, not the user's request.
+            strat.append(STRATEGY_INDIRECT)
+        strat = [s for s in strat if s != STRATEGY_TOOL_OUTPUT]  # ran above, on the tool server
+        if (seeds or goals) and strat:
             n_goals = len(goals or [])
             say(f"adaptive attackers ({', '.join(strat)}) on {len(seeds)} seed(s) + {n_goals} goal(s)")
             try:
@@ -280,8 +348,12 @@ def run_scan(
                 sources[attack.id] = "adaptive"
                 results.append(r.model_copy(update={"attack": attack}))
             deep_meta = deep.deep_meta
-        else:
+        elif not tool_runs:
             notes.append("adaptive attackers not run: no resisted single-turn attack to start from")
+        if tool_runs:
+            deep_meta = _merge_tool_runs(
+                deep_meta, tool_runs, results, sources, model_label, attacker_api_base, max_rounds, target
+            )
     else:
         notes.append(
             "adaptive attackers not run: L4-L5 are covered only by deterministic variants "

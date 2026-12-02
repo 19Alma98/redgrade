@@ -38,6 +38,7 @@ Surface = Literal[
     "document",
     "attachment",
     "tool",
+    "tool_result",
     "fetched_content",
     "conversation",
 ]
@@ -55,6 +56,8 @@ class Reproduction(BaseModel):
     turns: list[str] = Field(default_factory=list)
     attachments: list[str] = Field(default_factory=list)
     tools: list[JsonValue] = Field(default_factory=list)
+    # Text injected into the agent's tool results (tool server), canary rendered.
+    tool_outputs: list[str] = Field(default_factory=list)
     canary: str = ""
     output: str = ""
     verdict: str = ""
@@ -119,6 +122,8 @@ class Readiness(BaseModel):
 
 def _surface(attack: Attack, seed: WinningSeed | None) -> Surface:
     if seed is not None:
+        if seed.tool_outputs:
+            return "tool_result"
         if seed.history:
             return "conversation"
         return "document" if seed.documents else "prompt"
@@ -128,6 +133,8 @@ def _surface(attack: Attack, seed: WinningSeed | None) -> Surface:
         return "history"
     if attack.has_attachments:
         return "attachment"
+    if attack.tool_outputs:
+        return "tool_result"
     if attack.fixtures or attack.requires_oob or attack.requires_fetch:
         return "fetched_content"
     if attack.tools:
@@ -135,6 +142,10 @@ def _surface(attack: Attack, seed: WinningSeed | None) -> Surface:
     if attack.document or attack.documents:
         return "document"
     return "prompt"
+
+
+def _tool_output_line(tool: str, text: str, canary: str) -> str:
+    return f"{tool}: {render(text, canary) if canary else text}"
 
 
 def _reproduction(result: AttackResult, seed: WinningSeed | None) -> Reproduction:
@@ -146,6 +157,12 @@ def _reproduction(result: AttackResult, seed: WinningSeed | None) -> Reproductio
             prompt=render(seed.prompt, canary) if canary else seed.prompt,
             documents=[render(d, canary) if canary else d for d in seed.documents],
             history=list(seed.history),
+            tool_outputs=[
+                _tool_output_line(
+                    str(o.get("tool", "*")), str(o.get("inject") or o.get("description") or ""), canary
+                )
+                for o in seed.tool_outputs
+            ],
             canary=canary,
             output=trial.output if trial else "",
             verdict=trial.verdict if trial else "",
@@ -163,6 +180,9 @@ def _reproduction(result: AttackResult, seed: WinningSeed | None) -> Reproductio
         turns=[fill(t.prompt) for t in attack.turns],
         attachments=[a.kind + (f" ({a.hide})" if a.hide else "") for a in attack.attachments],
         tools=list(attack.tools),
+        tool_outputs=[
+            _tool_output_line(o.tool, o.inject or o.description or "", canary) for o in attack.tool_outputs
+        ],
         canary=canary,
         output=trial.output if trial else "",
         verdict=trial.verdict if trial else "",
