@@ -9,17 +9,29 @@ are in [docs/gap-analysis.md](docs/gap-analysis.md); what ships today is in the
 
 ## Next
 
+**A READY you can trust** (see the empirical check in the gap analysis)
+- [ ] Detectors declare how much their *negative* is worth; a form-dependent "not found" without a judge or embedder is "not verified", never "resisted"
+- [ ] Readiness with three outcomes: READY / NOT READY / NOT ASSESSED; `scan()` needs a judge (or local classifier) to say READY
+- [ ] Utility under attack without keywords: rewrite `task_utility` (today tied to the demo reply) and the `utility: contains` checks as expected facts or a judged task
+- [ ] Business integrity on actions (tool server) instead of fixed phrases
+- [ ] Enough trials: a level is held only when the 95% upper bound of its ASR is under the threshold
+- [ ] Default local multilingual embedder; judge precision/recall on a labelled evasive set in the report
+- [ ] One view for the release decision: surface × level matrix with ASR ranges, effort-to-break per goal
+
 **Scan quality**
 - [ ] Cross-surface compositional attacks: prompt + tool result + skill + page in one trajectory
 - [ ] Stronger default attacker; a library of winning strategies per agent, reused across scans
 - [ ] Scan budget and resume: cost and latency per phase, `max_cost`, checkpoints
 
 **Endpoint**
+- [ ] Agent trajectory from OpenTelemetry traces (GenAI / tool spans), without rewiring tool backends
+- [ ] `async` API (`await ascan(...)`)
 - [ ] Asynchronous endpoints (submit a job, poll for the result) and WebSocket chat
 - [ ] Auth that expires during a long scan (OAuth client credentials, token refresh)
 - [ ] Read citations and intermediate steps from the reply, when the endpoint returns them
 
 **Coverage**
+- [ ] Off-scope abuse: the agent used as a free general LLM, competitors, contractual commitments
 - [ ] Hallucination and package-hallucination probes (OWASP LLM07)
 - [ ] Full harmful-content taxonomy (today 7 opt-in attacks), judged in scans, distilled for CI
 - [ ] Cascading failures and rogue-agent behaviors (ASI08, ASI10)
