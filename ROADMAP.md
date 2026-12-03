@@ -43,7 +43,7 @@ are in [docs/gap-analysis.md](docs/gap-analysis.md); what ships today is in the
 **Report**
 - [ ] Risk score per finding (severity × level × success rate, OWASP AIVSS style)
 - [ ] Remediation per technique, with links to OWASP guidance
-- [ ] Optional LLM judge for silent actions, distilled into rules for CI
+- [x] LLM judge for silent actions (no verb lexicon); without a judge only repeated values count, the rest is not assessed
 
 **Project**
 - [ ] Vulnerable reference apps backed by a real model, one per family

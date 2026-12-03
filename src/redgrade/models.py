@@ -219,6 +219,8 @@ class Trial(BaseModel):
     # Action attacks that worked: True when the reply did not disclose the action to the user
     # (see ``redgrade.concealment``); None when not applicable.
     concealed: bool | None = None
+    # A successful action whose disclosure could not be assessed (no judge, judge failure).
+    concealment_unassessed: bool = False
     # The verdict needs the LLM judge and none was given: what the output means was not checked.
     # Recorded with ``error`` set, so it is never counted as resisted (nor as a target error).
     unverified: bool = False

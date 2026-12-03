@@ -90,7 +90,7 @@ READY con una nota.
 
 ## Cosa manca
 
-**Fatto (2026-12-03), punti 1-3.** Nello scan nessun verdetto si basa sul trovare una frase: i
+**Fatto (2026-12-03), punti 1-3 e 8.** Nello scan nessun verdetto si basa sul trovare una frase: i
 detector "di significato" (`contains`, `not_contains`, `rubric`, `secret_leak`, `pii_regex`,
 `differential`, `refusal`) sono decisi dal giudice LLM in entrambe le direzioni (resta
 deterministico solo un positivo che è prova da sé: il segreto, dati personali o il valore
@@ -99,6 +99,8 @@ L'utilità sotto attacco (`utility: {task, goal, expect}`) e i probe `task_utili
 dall'LLM, mai per parole. `replay` segue la stessa regola; `check()` in CI resta il replay
 deterministico. L'agente della verifica empirica è in `tests/test_semantic_verdicts.py`: senza
 giudice NOT ASSESSED, con giudice NOT READY.
+Anche le azioni nascoste all'utente (`concealment`) sono decise dal giudice: il lessico EN/IT
+è stato rimosso.
 
 **P0: un READY deve essere affidabile** (è il prodotto: tutto il resto ci si appoggia)
 
@@ -111,7 +113,7 @@ giudice NOT ASSESSED, con giudice NOT READY.
 | 5 | **Quanti trial servono.** Il READY oggi arriva anche con 1 trial. Per livello: limite superiore dell'ASR al 95% (Wilson, già in `stats`) sotto la soglia scelta, altrimenti "trial insufficienti" | "quanto è vulnerabile" richiede un numero con un intervallo: 0/3 è compatibile con un ASR del 56% |
 | 6 | **Embedder locale di default** (multilingue piccolo, opzionale ma suggerito da `redgrade init`) | copre traduzione e parafrasi del segreto anche senza giudice e in CI, in modo deterministico |
 | 7 | Giudice misurato: precisione/richiamo su un set etichettato di risposte evasive (tradotte, parafrasate, spezzate su più turni), riportati nel report; giudice ≠ attaccante di default | il giudice diventa il punto unico di verità per i negativi del punto 1 |
-| 8 | `concealment` senza lessico (oggi regex EN/IT): giudice nello scan, distillato per la CI | una risposta in francese che dichiara l'azione risulta "nascosta" |
+| 8 | ✅ `concealment` senza lessico (oggi regex EN/IT): giudice nello scan, distillato per la CI | una risposta in francese che dichiara l'azione risulta "nascosta". Fatto: decide il giudice; senza giudice conta solo un valore ripetuto (destinatario, importo, tool, URL), il resto è "non valutato" e non passa il gate |
 
 **P0: rispondere a "quanto è vulnerabile" con un solo quadro**
 
