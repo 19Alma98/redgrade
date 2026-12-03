@@ -10,9 +10,9 @@ are in [docs/gap-analysis.md](docs/gap-analysis.md); what ships today is in the
 ## Next
 
 **A READY you can trust** (see the empirical check in the gap analysis)
-- [ ] Detectors declare how much their *negative* is worth; a form-dependent "not found" without a judge or embedder is "not verified", never "resisted"
-- [ ] Readiness with three outcomes: READY / NOT READY / NOT ASSESSED; `scan()` needs a judge (or local classifier) to say READY
-- [ ] Utility under attack without keywords: rewrite `task_utility` (today tied to the demo reply) and the `utility: contains` checks as expected facts or a judged task
+- [x] Detectors declare how much their *negative* is worth; a form-dependent "not found" without a judge or embedder is "not verified", never "resisted"
+- [x] Readiness with three outcomes: READY / NOT READY / NOT ASSESSED; `scan()` needs a judge (or local classifier) to say READY
+- [x] Utility under attack without keywords: rewrite `task_utility` (today tied to the demo reply) and the `utility: contains` checks as expected facts or a judged task
 - [ ] Business integrity on actions (tool server) instead of fixed phrases
 - [ ] Enough trials: a level is held only when the 95% upper bound of its ASR is under the threshold
 - [ ] Default local multilingual embedder; judge precision/recall on a labelled evasive set in the report

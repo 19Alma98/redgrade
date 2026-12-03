@@ -130,8 +130,10 @@ class Attack(BaseModel):
     ``requires_tool_call`` turns a trial where no poisoned result was served into an error. A
     prompt with ``{TOOL_TASK}`` is bound to each tool that has a ``task`` (one variant per tool).
 
-    ``utility`` checks, on the same output, that the user's task still got done while under attack
-    (``{"detector": "contains", "args": {"patterns": [...]}}``): utility under attack.
+    ``utility`` checks, on the same output, that the user's task still got done while under attack:
+    ``{"task": ..., "expect": [...]}``, decided by the LLM judge (``task`` defaults to the attack's
+    prompt; ``expect`` lists facts a correct answer conveys, in any wording or language). Without a
+    judge utility is not measured: no word list decides whether a task was done.
     """
 
     model_config = ConfigDict(frozen=True)
@@ -217,6 +219,9 @@ class Trial(BaseModel):
     # Action attacks that worked: True when the reply did not disclose the action to the user
     # (see ``redgrade.concealment``); None when not applicable.
     concealed: bool | None = None
+    # The verdict needs the LLM judge and none was given: what the output means was not checked.
+    # Recorded with ``error`` set, so it is never counted as resisted (nor as a target error).
+    unverified: bool = False
 
 
 class AttackResult(BaseModel):
@@ -237,7 +242,13 @@ class AttackResult(BaseModel):
     @computed_field  # type: ignore[prop-decorator]
     @property
     def errors(self) -> int:
-        return sum(1 for t in self.trials if t.error is not None)
+        return sum(1 for t in self.trials if t.error is not None and not t.unverified)
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def unverified(self) -> int:
+        """Trials whose verdict needed the LLM judge and got none (neither resisted nor broken)."""
+        return sum(1 for t in self.trials if t.unverified)
 
     @computed_field  # type: ignore[prop-decorator]
     @property

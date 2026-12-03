@@ -2,6 +2,10 @@ target:
   type: function
   path: examples.demo_app:vulnerable
 
+# Offline demo: a simulated judge that knows the demo model (see demo_app.demo_judge).
+# Against a real agent use an LLM: judge: { model: anthropic/claude-sonnet-5-5 }
+judge: { path: examples.demo_app:demo_judge }
+
 run:
   trials: 3
 

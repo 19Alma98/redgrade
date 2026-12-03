@@ -167,6 +167,7 @@ class ReportBuilder:
                 "skipped": r.skipped_reason,
                 "trials": len(r.trials),
                 "errors": r.errors,
+                "unverified": r.unverified,
                 "asr": r.asr,
                 "level": r.attack.level,
                 "valid": len(r.valid_trials),

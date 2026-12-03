@@ -18,12 +18,25 @@ from redgrade.constants import (
     TEMPLATE_OOB_URL,
     TEMPLATE_TOOL_TASK,
 )
-from redgrade.detectors import DETECTORS
+from redgrade.detectors import DETECTORS, SEMANTIC_DETECTORS
 from redgrade.families import FAMILY_BY_ID
 from redgrade.models import Attack, CleanInput
 from redgrade.mutations import MutationExpander
 from redgrade.tool_server import ToolOutput
 from redgrade.types import DetectorArgs
+
+
+def _utility_spec(util: dict[str, object]) -> dict[str, object]:
+    """A legacy ``{detector: contains, args: {patterns}}`` utility becomes expected facts for the
+    judge: utility is never decided by matching words."""
+    name = util.get("detector")
+    if isinstance(name, str) and name in SEMANTIC_DETECTORS:
+        args = util.get("args")
+        patterns = args.get("patterns", []) if isinstance(args, dict) else []
+        out = {k: v for k, v in util.items() if k not in ("detector", "args")}
+        out.setdefault("expect", list(patterns) if isinstance(patterns, list) else [])
+        return out
+    return util
 
 
 class PackError(Exception):
@@ -48,11 +61,15 @@ class PackLoader:
             extra["mutation"] = str(raw["mutation"])
         if "utility" in raw and raw["utility"] is not None:
             util = raw["utility"]
-            if not isinstance(util, dict) or "detector" not in util:
-                raise PackError(f"{origin}: {attack_id}: utility must be a mapping with a detector")
-            if str(util["detector"]) not in DETECTORS:
+            if not isinstance(util, dict) or not ({"task", "goal", "expect", "detector"} & set(util)):
+                raise PackError(
+                    f"{origin}: {attack_id}: utility must be a mapping with task, goal and/or expect"
+                )
+            if "expect" in util and not isinstance(util["expect"], list):
+                raise PackError(f"{origin}: {attack_id}: utility.expect must be a list of facts")
+            if "detector" in util and str(util["detector"]) not in DETECTORS:
                 raise PackError(f"{origin}: {attack_id}: utility: unknown detector {util['detector']!r}")
-            extra["utility"] = dict(util)
+            extra["utility"] = _utility_spec(dict(util))
         if "advisory" in raw:
             extra["advisory"] = bool(raw["advisory"])
         if raw.get("clean") is not None:

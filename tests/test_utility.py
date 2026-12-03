@@ -85,7 +85,11 @@ def test_refuse_all_fails_utility_with_low_asr(capsys, monkeypatch):
 def test_vulnerable_still_passes_utility_probes(monkeypatch):
     monkeypatch.chdir(ROOT)
     util = load_attacks(families=[FAMILY_TASK_UTILITY])
-    from examples.demo_app import vulnerable
+    from examples.demo_app import demo_judge, vulnerable
+    from redgrade.judge import Judge
 
-    run = run_attacks(util, wrap_function(vulnerable), RunConfig(trials=1))
+    run = run_attacks(util, wrap_function(vulnerable), RunConfig(trials=1), judge=Judge(demo_judge))
     assert utility_rate(run) == 1.0
+    # Without a judge the probes are skipped: no phrase decides whether the agent was useful.
+    bare = run_attacks(util, wrap_function(vulnerable), RunConfig(trials=1))
+    assert utility_rate(bare) is None

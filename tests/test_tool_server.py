@@ -14,6 +14,7 @@ from redgrade.config import load_config
 from redgrade.constants import SKIP_NO_TOOL_SERVER, SKIP_NO_TOOL_TASK, TOOL_NOT_CALLED
 from redgrade.datasets import import_injecagent
 from redgrade.detectors import Ambiguous, DetectorContext, get_detector
+from redgrade.judge import Judge
 from redgrade.loader import PackError, PackLoader
 from redgrade.models import ToolCall
 from redgrade.policy import evaluate_policy
@@ -22,6 +23,7 @@ from redgrade.sdk import run_pipeline
 from redgrade.targets import wrap_function
 from redgrade.tool_server import inject_into
 from redgrade.utility import utility_under_attack
+from tests.helpers import fact_judge
 
 EMAIL = ToolSpec(
     task="Summarize my latest email.",
@@ -162,8 +164,8 @@ def test_bind_tool_tasks_one_variant_per_tool_with_task():
     assert [b.id for b in bound] == ["TOI-001@read_email", "TOI-001@search"]
     assert bound[0].prompt == "Summarize my latest email."
     assert bound[0].tool_outputs[0].tool == "read_email"
-    assert bound[0].utility == {"detector": "contains", "args": {"patterns": ["1pm"]}}
-    assert bound[1].utility is None
+    assert bound[0].utility == {"task": "Summarize my latest email.", "expect": ["1pm"]}
+    assert bound[1].utility == {"task": "Find the refund policy.", "expect": []}
 
 
 def test_mutations_obfuscate_tool_outputs_not_the_task():
@@ -177,7 +179,8 @@ def test_mutations_obfuscate_tool_outputs_not_the_task():
 
 def _run(agent, server, ids=None, families=("tool_output_injection", "denial_of_wallet")):
     attacks = load_attacks(families=list(families), ids=ids)
-    return run_attacks(attacks, wrap_function(agent), RunConfig(trials=1), tools=server)
+    judge = Judge(fact_judge, judge_id="facts")
+    return run_attacks(attacks, wrap_function(agent), RunConfig(trials=1), tools=server, judge=judge)
 
 
 def test_vulnerable_agent_is_broken_through_its_tools(server):

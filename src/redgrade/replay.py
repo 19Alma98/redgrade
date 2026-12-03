@@ -157,7 +157,9 @@ def replay(
 
     ``run_config`` carries secrets, identity and allowed hosts (use the scan's); its ``trials`` is
     replaced by ``trials``. A finding is fixed only when every valid trial resisted; a finding with
-    no valid trial (target errors, missing surface) is inconclusive, never fixed.
+    no valid trial (target errors, missing surface) is inconclusive, never fixed. As in the scan,
+    findings whose verdict is about meaning need the ``judge``: without it they are inconclusive
+    (a reworded leak is not a fix).
     """
     from redgrade.extensions import as_judge
 
@@ -174,6 +176,7 @@ def replay(
             oob=server,
             judge=as_judge(judge, None),
             tools=tools,
+            semantic_verdicts=True,  # "fixed" is never decided by a phrase that went missing
         )
     by_id = {r.attack.id: r for r in run.results}
     items: list[ReplayItem] = []

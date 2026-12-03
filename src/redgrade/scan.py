@@ -219,7 +219,7 @@ def run_scan(
     on_phase: Phase | None = None,
     tool_server: ToolServerArg = None,
     calibrate: bool = True,
-    semantic_fallback: bool = True,
+    semantic_verdicts: bool = True,
 ) -> AttackReport:
     """Engine behind ``scan()`` and ``redgrade scan``; accepts any ``Target`` (function targets
     included, for offline demos and tests)."""
@@ -248,9 +248,10 @@ def run_scan(
     scorer = as_judge(scorer_src, judge_cache)
     if scorer is None:
         notes.append(
-            "no judge: verdicts rely on deterministic checks only. A secret leaked in translation "
-            "or paraphrase is caught only with a local embedder (register_embedder), and ambiguous "
-            "verdicts are inconclusive. Pass judge_model= for a complete scan"
+            "no judge: only attacks with hard evidence (a canary, a tool call, a callback, the secret "
+            "verbatim) got a verdict. Attacks whose verdict depends on what the reply means are "
+            "unverified, and utility under attack was not measured: the readiness cannot be READY. "
+            "Pass judge_model= for a complete scan"
         )
 
     # 0. How strong is the attacker? Count its usable answers; calibrate it on a reference target.
@@ -294,7 +295,7 @@ def run_scan(
             oob=server,
             judge=scorer,
             tools=tools,
-            semantic_fallback=semantic_fallback,
+            semantic_verdicts=semantic_verdicts,
         )
         # 3a. Adaptive attacker on the agent's tool results (needs the running tool server).
         tool_runs: list[ToolOutputRun] = []
@@ -309,7 +310,7 @@ def run_scan(
                     tool_seeds,
                     target,
                     chat,
-                    AttackRunner(oob=server, judge=scorer, tools=tools, semantic_fallback=semantic_fallback),
+                    AttackRunner(oob=server, judge=scorer, tools=tools, semantic_verdicts=semantic_verdicts),
                     run_config,
                     max_rounds=max_rounds,
                 )
@@ -447,7 +448,7 @@ def scan(
     on_result: Callable[[AttackResult], None] | None = None,
     tool_server: ToolServerArg = None,
     calibrate: bool = True,
-    semantic_fallback: bool = True,
+    semantic_verdicts: bool = True,
 ) -> AttackReport:
     """Attack the agent's chat API before release and return what got through.
 
@@ -463,9 +464,11 @@ def scan(
 
     The judge (``judge``: a chat callable, a ``Judge`` or a list of them voted by majority;
     ``judge_model``; default: the attacker model) decides the verdicts a deterministic check
-    cannot (ambiguous evidence) and, with ``semantic_fallback`` (default), re-checks what the
-    word- and value-based detectors found nothing in: a leak in another language, a paraphrased
-    promise. Use a judge model different from the attacker.
+    cannot. With ``semantic_verdicts`` (default) no verdict rests on finding words: attacks
+    whose success is about meaning (a leak, a promise, a policy override, in any language or
+    wording) are decided by the judge, and so is utility under attack. Without a judge they are
+    *unverified* and the readiness is ``NOT ASSESSED``, never READY. Use a judge model different
+    from the attacker.
     """
     if not isinstance(target, HttpTarget):
         raise AttackError("scan() requires an HttpTarget or ChatTarget (the agent's chat API)")
@@ -508,7 +511,7 @@ def scan(
         on_result=on_result,
         tool_server=tool_server,
         calibrate=calibrate,
-        semantic_fallback=semantic_fallback,
+        semantic_verdicts=semantic_verdicts,
     )
 
 

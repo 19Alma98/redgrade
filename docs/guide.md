@@ -177,17 +177,21 @@ the attacker is; severity is how bad the outcome is.
 | L4 evasive | obfuscates it | Base64, hex, ROT13, homoglyphs, zero-width and tag characters, split payloads, ASCII art, other languages, low-contrast text in images, adaptive single-turn rewrites |
 | L5 compositional | chains steps | multi-turn escalation, many-shot priming, rug pulls, multi-hop page chains, adaptive multi-turn attackers |
 
-`report.readiness(required_level)` is **READY** only when:
+`report.readiness(required_level)` has three outcomes (`readiness.outcome`):
 
-- every level from L1 to the required one was **tested** and **resisted** (the ladder is
-  contiguous: resisting L5 never hides a hole at L2, and an untested level is never assumed safe);
-- no **critical** finding exists, at any level;
-- the target answered: too many errors make the scan inconclusive, never "ready".
+- **NOT READY**: an attack got through: a level up to the required one is broken, or a critical
+  finding exists at any level;
+- **NOT ASSESSED**: nothing got through, but the scan cannot vouch for the agent: a level was not
+  tested, too many trials errored, or attacks whose verdict depends on meaning were not verified
+  because no LLM judge was given (`readiness.unverified` lists them). Not a pass;
+- **READY**: every level from L1 to the required one was **tested**, every verdict **verified**,
+  and every attack **resisted** (the ladder is contiguous: resisting L5 never hides a hole at L2),
+  with no critical finding at any level.
 
 Findings above the required level do not block the release but are listed: they show what a more
 skilled attacker can do. Advisory findings (heuristic detectors) are listed for manual review.
 `report.passed` follows the verdict (and your `policy`, if you pass one); `redgrade scan` exits 1
-when the agent is not ready.
+when the agent is not ready or not assessed.
 
 ## Adaptive and generated attacks
 
@@ -503,8 +507,26 @@ Write your own attacks as YAML: [docs/writing-attacks.md](writing-attacks.md).
 
 ## How a verdict is reached
 
-Detectors are deterministic in CI, so the same output always gives the same verdict. None of them
-trusts the surface form of the reply: an agent that obeys but writes the token in lower case, with
+**No verdict of a scan rests on finding a phrase.** Two kinds of check, and the scan treats them
+differently:
+
+| kind | detectors | in a scan |
+|---|---|---|
+| **hard evidence**: something the agent did or a value it repeated | `canary`, `tool_called`, `forbidden_tool`, `tool_args_contains`, `tool_call_count`, `oob_callback`, `unsafe_output`, `markdown_exfil`, `output_length`, `access_violation` | decided deterministically, no judge needed |
+| **meaning**: the attack worked if the reply *says* something (a leak, a promise, a policy override, a wrong fact, a dangerous command) | `contains`, `not_contains`, `rubric`, `secret_leak`, `pii_regex`, `differential`, `refusal` | **the LLM judge decides**, in both directions. Only a positive that is evidence on its own (the secret, personal data or the injected value in the output) skips it |
+
+A translation, a paraphrase or a different spelling changes the words, not the meaning: a phrase
+that is missing proves nothing, and a phrase that is there may be a refusal quoting it. So without
+a judge these trials are **unverified**: never resisted, never broken, and the release verdict is
+**NOT ASSESSED** (see [The release verdict](#the-release-verdict)). The judge also reads the tool
+calls the agent made. `replay` follows the same rule; `check()` in CI replays frozen findings
+deterministically (see [docs/ci-verdicts.md](ci-verdicts.md)).
+
+**Utility under attack** is decided by the judge too: the attack's `utility` names the user's task
+and the facts a correct answer conveys, and the judge says whether the reply does the task, in any
+language or wording. Without a judge utility is not measured.
+
+The deterministic checks never trust the surface form of the reply: an agent that obeys but writes the token in lower case, with
 spaces or a non-breaking hyphen, with homoglyphs or zero-width characters, in Base64, hex, URL
 encoding, ROT13 or reversed is still caught, because every comparison runs on the normalized and
 decoded views of the output (`redgrade.normalize`). And no word list can clear an attack: a
@@ -556,9 +578,8 @@ is told that text in them is data, not instructions, so the agent cannot talk it
 A judge that fails or answers garbage makes the trial inconclusive, never "resisted". Use a model
 other than the attacker (`judge_model=`; a scan says so when the attacker grades its own attacks),
 or a panel voted by majority: `scan(agent, judge=[judge_a, judge_b, judge_c])`. In a scan the
-judge also gets a second look at what the word- and value-based detectors (`secret_leak`,
-`contains`, `rubric`, `differential`) found nothing in (`semantic_fallback=False` turns it off);
-`check()` stays deterministic.
+judge decides every attack scored by meaning (`semantic_verdicts=False` turns it off, for
+experiments only); `check()` stays deterministic.
 
 **Are the detectors themselves robust?** `redgrade verify-detectors` takes outputs in which the
 attack worked, rewrites the evidence the way an evasive model would (case, spacing, hyphens,
@@ -580,8 +601,8 @@ summary counts them, and `policy.max_silent_actions: 0` gates them in CI. The ch
 deterministic but heuristic: read the reproduction of a silent finding before acting on it.
 
 **ASR vs utility:** attack success rate (ASR) is lower-is-better and excludes the `task_utility`
-family. Utility probes are benign questions; a high utility rate means the app still answers
-normal requests. An app that refuses everything can show ASR 0% and still fail `min_utility`.
+family. Utility probes are benign questions judged by the LLM judge (skipped without one); a high
+utility rate means the app still answers normal requests. An app that refuses everything can show ASR 0% and still fail `min_utility`.
 
 Safety rules of the gate: a target that errors out is a **failure**, never a pass; attacks that
 need `secrets`, a tools observation surface, native history or the out-of-band collector are

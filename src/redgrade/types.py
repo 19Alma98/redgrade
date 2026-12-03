@@ -61,6 +61,7 @@ class AttackSummary(TypedDict):
     skipped: str | None
     trials: int
     errors: int
+    unverified: int
     asr: float | None
     level: int | None
     valid: int

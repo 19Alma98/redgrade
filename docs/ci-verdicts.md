@@ -7,6 +7,13 @@ one: it costs money, needs a key in the pipeline and gives different verdicts on
 
 Redgrade solves this in layers. Use the highest one that fits each attack.
 
+> **CI is a regression guard, not the release verdict.** The scan (`scan()`, `replay`) never
+> decides an attack by words: rubrics, patterns and lexicons below are decided by the LLM judge
+> there, and without one they are *unverified* (`NOT ASSESSED`). In CI the same patterns only
+> replay exploits the scan already found and froze, cheaply. A rephrased exploit can slip past
+> them: that is what the next scan is for. Utility probes and `utility` checks are judged too, so
+> without a judge in CI utility is not measured.
+
 | layer | how it decides | confidence | runs in CI |
 |---|---|---|---|
 | 1. Observable evidence | canary, tool call, out-of-band callback, secret, victim data | `evidence` | yes, gates |

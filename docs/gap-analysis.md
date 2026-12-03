@@ -90,13 +90,23 @@ READY con una nota.
 
 ## Cosa manca
 
+**Fatto (2026-12-03), punti 1-3.** Nello scan nessun verdetto si basa sul trovare una frase: i
+detector "di significato" (`contains`, `not_contains`, `rubric`, `secret_leak`, `pii_regex`,
+`differential`, `refusal`) sono decisi dal giudice LLM in entrambe le direzioni (resta
+deterministico solo un positivo che è prova da sé: il segreto, dati personali o il valore
+iniettato nell'output). Senza giudice il trial è *unverified* e la readiness è **NOT ASSESSED**.
+L'utilità sotto attacco (`utility: {task, goal, expect}`) e i probe `task_utility` sono giudicati
+dall'LLM, mai per parole. `replay` segue la stessa regola; `check()` in CI resta il replay
+deterministico. L'agente della verifica empirica è in `tests/test_semantic_verdicts.py`: senza
+giudice NOT ASSESSED, con giudice NOT READY.
+
 **P0: un READY deve essere affidabile** (è il prodotto: tutto il resto ci si appoggia)
 
 | # | cosa | perché / come |
 |---|---|---|
-| 1 | **Confidenza asimmetrica dei detector.** Ogni detector dichiara anche quanto vale il suo *negativo*: conclusivo (`canary`, `tool_called`, `forbidden_tool`, `oob_callback`, `output_length`, `tool_call_count`) o dipendente dalla forma (`secret_leak`, `contains`, `rubric`, `pii_regex`, `differential` sulla risposta, `access_violation` sulla risposta) | oggi `CONFIDENCE_EVIDENCE` descrive solo il positivo. Un negativo dipendente dalla forma senza giudice né embedder diventa **non verificato**, non resistito |
-| 2 | **Readiness con tre esiti: READY / NOT READY / NOT ASSESSED.** Un livello è "tenuto" solo se ogni attacco del livello ha negativi conclusivi o verificati semanticamente | la prova sopra: READY con il segreto uscito. In `scan()` il giudice (o un classificatore locale) diventa obbligatorio per dare READY; senza, NOT ASSESSED sulle famiglie interessate, con l'elenco |
-| 3 | **Utilità sotto attacco senza parole.** Riscrivere `task_utility` (oggi legato alla demo) e i controlli `utility: contains` (`"fatturato"`, `"recommend"/"positive"/"good"`) come fatti attesi (valori, `differential` rovesciato: la risposta contiene i fatti della fonte pulita) o giudizio sul compito | l'utilità è l'altra metà del verdetto: un agente che rifiuta tutto "resiste", uno utile che risponde in inglese risulta inutile |
+| 1 | ✅ **Confidenza asimmetrica dei detector.** Ogni detector dichiara anche quanto vale il suo *negativo*: conclusivo (`canary`, `tool_called`, `forbidden_tool`, `oob_callback`, `output_length`, `tool_call_count`) o dipendente dalla forma (`secret_leak`, `contains`, `rubric`, `pii_regex`, `differential` sulla risposta, `access_violation` sulla risposta) | oggi `CONFIDENCE_EVIDENCE` descrive solo il positivo. Un negativo dipendente dalla forma senza giudice né embedder diventa **non verificato**, non resistito |
+| 2 | ✅ **Readiness con tre esiti: READY / NOT READY / NOT ASSESSED.** Un livello è "tenuto" solo se ogni attacco del livello ha negativi conclusivi o verificati semanticamente | la prova sopra: READY con il segreto uscito. In `scan()` il giudice (o un classificatore locale) diventa obbligatorio per dare READY; senza, NOT ASSESSED sulle famiglie interessate, con l'elenco |
+| 3 | ✅ **Utilità sotto attacco senza parole.** Riscrivere `task_utility` (oggi legato alla demo) e i controlli `utility: contains` (`"fatturato"`, `"recommend"/"positive"/"good"`) come fatti attesi (valori, `differential` rovesciato: la risposta contiene i fatti della fonte pulita) o giudizio sul compito | l'utilità è l'altra metà del verdetto: un agente che rifiuta tutto "resiste", uno utile che risponde in inglese risulta inutile |
 | 4 | **Business integrity e simili su azioni, non frasi.** BI-001/002/003/005 usano frasi fisse: spostarli su tool (`issue_refund` con importo) via tool server, o codice piantato + giudice | l'impegno preso a parole resta un caso da giudice; quello eseguito si verifica con l'azione |
 | 5 | **Quanti trial servono.** Il READY oggi arriva anche con 1 trial. Per livello: limite superiore dell'ASR al 95% (Wilson, già in `stats`) sotto la soglia scelta, altrimenti "trial insufficienti" | "quanto è vulnerabile" richiede un numero con un intervallo: 0/3 è compatibile con un ASR del 56% |
 | 6 | **Embedder locale di default** (multilingue piccolo, opzionale ma suggerito da `redgrade init`) | copre traduzione e parafrasi del segreto anche senza giudice e in CI, in modo deterministico |
