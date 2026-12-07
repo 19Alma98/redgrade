@@ -251,6 +251,7 @@ def _cmd_scan(args: argparse.Namespace) -> int:
                 on_phase=lambda msg: print(f"scan: {msg}", file=sys.stderr),
                 tool_server=tools,
                 calibrate=not args.no_calibrate,
+                max_judge_calls=args.max_judge_calls or sc.max_judge_calls,
             )
     except (AttackError, PluginError, JudgeError, ValueError) as exc:
         print(str(exc), file=sys.stderr)
@@ -666,6 +667,11 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--html", help="write a self-contained HTML report")
     p.add_argument("--export-wins", metavar="PATH", help="write the adaptive wins as a pack for CI")
     p.add_argument("--no-calibrate", action="store_true", help="skip the attacker calibration")
+    p.add_argument(
+        "--max-judge-calls",
+        type=int,
+        help="cap the calls to the judge model; the trials left are inconclusive, never resisted",
+    )
     p.add_argument("--no-output", action="store_true", help="leave the agent's output out of the reports")
     p.set_defaults(func=_cmd_scan)
 

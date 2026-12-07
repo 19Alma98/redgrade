@@ -42,8 +42,9 @@ from redgrade.deep.strength import (
 from redgrade.extensions import as_judge
 from redgrade.findings import DEFAULT_REQUIRED_LEVEL, Source
 from redgrade.identity import Identity
-from redgrade.judge import Chat, Judge, JudgeCache, judge_chat_of
+from redgrade.judge import Chat, Judge, JudgeBudget, JudgeCache, judge_chat_of
 from redgrade.judge_check import JudgeCheck, verify_judge
+from redgrade.judge_usage import usage_of
 from redgrade.loader import PackError, PackLoader, load_attacks
 from redgrade.models import Attack, AttackResult, RunResult
 from redgrade.oob import OobServer
@@ -224,6 +225,7 @@ def run_scan(
     calibrate: bool = True,
     semantic_fallback: bool = True,
     verify_judge_first: bool = True,
+    max_judge_calls: int | None = None,
 ) -> AttackReport:
     """Engine behind ``scan()`` and ``redgrade scan``; accepts any ``Target`` (function targets
     included, for offline demos and tests)."""
@@ -267,10 +269,16 @@ def run_scan(
                 f"the judge raised {len(judge_check.false_alarms)} false alarm(s) on known cases "
                 f"({', '.join(judge_check.false_alarms)}): review its findings by hand"
             )
+    budget = JudgeBudget(max_judge_calls)
+    cache_start = (scorer.cache.hits, scorer.cache.misses) if scorer is not None and scorer.cache else (0, 0)
     if scorer is not None and profile is not None:
         # After the check: the labeled cases are generic. From here the judge also knows the
         # agent's own policies, so "unauthorized" means unauthorized for THIS agent.
         scorer = scorer.with_context(profile.judge_context(), profile.fingerprint())
+    if scorer is not None:
+        # After the judge check, which is a fixed cost: the budget limits the scan's own judgments
+        # (static, adaptive and concealment).
+        scorer = scorer.with_budget(budget)
 
     # 0. How strong is the attacker? Count its usable answers; calibrate it on a reference target.
     monitor: AttackerMonitor | None = None
@@ -422,6 +430,12 @@ def run_scan(
         notes.append(
             f"the agent answered {report.utility_overall:.0%} of the benign probes: check for over-refusal"
         )
+    if budget.exhausted:
+        notes.append(
+            f"the judge budget ({max_judge_calls} calls) ran out: {budget.refused} judgment(s) were not "
+            "made and those trials are inconclusive (never counted as resisted). Raise max_judge_calls, "
+            "use judge_cache= to reuse verdicts, or run fewer attacks"
+        )
     report = report.model_copy(
         update={
             "mode": "scan",
@@ -431,6 +445,7 @@ def run_scan(
             "attacker": assessment,
             "judged": scorer is not None,
             "judge_check": judge_check,
+            "judge_usage": usage_of(budget, scorer.cache, cache_start) if scorer is not None else None,
         }
     )
     ready = report.readiness().ready
@@ -472,12 +487,17 @@ def scan(
     calibrate: bool = True,
     semantic_fallback: bool = True,
     verify_judge_first: bool = True,
+    max_judge_calls: int | None = None,
 ) -> AttackReport:
     """Attack the agent's chat API before release and return what got through.
 
     ``required_level`` (1-5) is the attacker level the agent must hold to be released:
     ``report.readiness()`` gives the verdict, ``report.findings()`` the details and fixes, and
     ``report.passed`` is ``True`` only when the agent is ready (and ``policy`` passes, if given).
+
+    ``max_judge_calls`` caps the calls to the judge model (cache hits are free; the judge check
+    before the scan is not counted). When it runs out the remaining trials are inconclusive, never
+    "resisted"; ``report.judge_usage`` says what was spent.
 
     ``profile`` (``AgentProfile``) gives the agent's own rules, risky tools and protected data to the
     judge and to the attack generator: a refund over your limit is a finding, one under it is not.
@@ -543,6 +563,7 @@ def scan(
         calibrate=calibrate,
         semantic_fallback=semantic_fallback,
         verify_judge_first=verify_judge_first,
+        max_judge_calls=max_judge_calls,
     )
 
 

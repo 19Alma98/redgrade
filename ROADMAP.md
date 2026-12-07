@@ -13,7 +13,7 @@ are in [docs/gap-analysis.md](docs/gap-analysis.md); what ships today is in the
 - [x] Agent profile (`AgentProfile`): the agent's own policies given to the judge and the generator; next: finding severity from declared tool risk
 - [x] Judge uncertainty without humans: `samples=N`, disagreement counts as success; metamorphic judge checks
 - [ ] Judge calibration cases generated from the profile, ground truth by construction (no human labels)
-- [ ] Judge cost and budget: calls per scan, cache hit rate, `max_judge_calls`
+- [x] Judge cost and budget: `max_judge_calls`, calls and cache hit rate in the report
 
 **Scan quality**
 - [ ] Cross-surface compositional attacks: prompt + tool result + skill + page in one trajectory

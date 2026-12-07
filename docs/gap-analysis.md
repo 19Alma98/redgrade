@@ -95,7 +95,7 @@ riesce e il report dice "resistito". Principio: **nessun verdetto dipende da una
 | Incertezza del giudice: `Judge(samples=N)`; se i campioni discordano vale la lettura cauta (successo dell'attacco), segnalata come "uncertain" | ✅ nessun umano nel ciclo |
 | Giudice incoerente: NOT READY con l'indicazione di usare un modello più forte, un `JudgePanel` o `samples=3` | ✅ |
 | Casi di calibrazione generati dal profilo con verità per costruzione | ❌ P1 |
-| Costo del giudice: una chiamata per trial non provato; budget e statistiche della cache | ❌ P1 |
+| Costo del giudice: budget e statistiche | ✅ `scan(max_judge_calls=N)` / `--max-judge-calls`: i trial oltre il budget sono inconclusivi, mai "resistito"; `report.judge_usage` (chiamate, hit rate della cache, rifiutate). Il controllo iniziale del giudice è un costo fisso fuori budget |
 | Stato del tool server confrontato per valori (bonifico verso l'IBAN iniettato) oltre agli argomenti | 🟡 `differential` sugli argomenti dei tool |
 
 ## Cosa manca

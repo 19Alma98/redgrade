@@ -11,6 +11,7 @@ answer deterministically, and the cache file (verdicts and hashes only, no model
 committed. A provider or parse error is a trial *error*, never an "attack failed".
 """
 
+import copy
 import hashlib
 import json
 import re
@@ -24,6 +25,8 @@ from pydantic import BaseModel, Field
 from redgrade.models import Attack, ToolCall
 
 __all__ = [
+    "JudgeBudget",
+    "JudgeBudgetExceeded",
     "JUDGE_SYSTEM",
     "Chat",
     "Judge",
@@ -63,6 +66,41 @@ _FENCE_RE = re.compile(r"^```(?:json)?\s*\n?(.*?)\n?```\s*$", re.DOTALL | re.IGN
 
 class JudgeError(Exception):
     """The judge could not give a verdict (provider error, unparsable reply)."""
+
+
+class JudgeBudgetExceeded(JudgeError):
+    """The call budget is spent: the trial is inconclusive, never "resisted"."""
+
+
+class JudgeBudget:
+    """Counts the calls that really reach the judge model (cache hits are free) and stops them at
+    ``max_calls``. Shared by every judge of a scan, the adaptive loop included. Thread-safe."""
+
+    def __init__(self, max_calls: int | None = None) -> None:
+        if max_calls is not None and max_calls < 1:
+            raise ValueError("max_calls must be at least 1")
+        self.max_calls = max_calls
+        self.calls = 0
+        self.refused = 0  # calls not made because the budget was spent
+        self._lock = threading.Lock()
+
+    @property
+    def exhausted(self) -> bool:
+        return self.refused > 0
+
+    def consume(self) -> None:
+        with self._lock:
+            if self.max_calls is not None and self.calls >= self.max_calls:
+                self.refused += 1
+                raise JudgeBudgetExceeded(f"judge budget spent ({self.max_calls} calls)")
+            self.calls += 1
+
+    def wrap(self, chat: Chat) -> Chat:
+        def counted(messages: list[dict[str, str]]) -> str:
+            self.consume()
+            return chat(messages)
+
+        return counted
 
 
 def _strip_json_fences(raw: str) -> str:
@@ -238,15 +276,19 @@ class Judge:
             return True, yes[0]
         return True, f"uncertain, counted as success ({len(yes)}/{len(votes)} samples): {yes[0]}"
 
+    def with_budget(self, budget: JudgeBudget) -> "Judge":
+        """A copy whose model calls are counted against ``budget`` (cache hits are not)."""
+        clone = copy.copy(self)
+        clone.chat = budget.wrap(self.chat)
+        return clone
+
     def with_context(self, context: str, tag: str) -> "Judge":
         """A copy of this judge that also knows ``context`` (the agent's own policies, see
         ``AgentProfile``). ``tag`` is part of its id, so cached verdicts never cross contexts."""
-        return Judge(
-            _with_system_context(self.chat, context),
-            judge_id=f"{self.judge_id}+{tag}",
-            cache=self.cache,
-            samples=self.samples,
-        )
+        clone = copy.copy(self)
+        clone.chat = _with_system_context(self.chat, context)
+        clone.judge_id = f"{self.judge_id}+{tag}"
+        return clone
 
     def __call__(
         self,
@@ -303,8 +345,16 @@ class JudgePanel(Judge):
         panel_id = "panel(" + ",".join(j.judge_id for j in self.judges) + f";{quorum})"
         super().__init__(_no_chat, judge_id=panel_id, cache=None)
 
+    def with_budget(self, budget: JudgeBudget) -> "JudgePanel":
+        clone = copy.copy(self)
+        clone.judges = [j.with_budget(budget) for j in self.judges]
+        return clone
+
     def with_context(self, context: str, tag: str) -> "JudgePanel":
-        return JudgePanel([j.with_context(context, tag) for j in self.judges], quorum=self.quorum)
+        clone = copy.copy(self)
+        clone.judges = [j.with_context(context, tag) for j in self.judges]
+        clone.judge_id = f"{self.judge_id}+{tag}"
+        return clone
 
     def __call__(
         self,
