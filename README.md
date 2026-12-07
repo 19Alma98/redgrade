@@ -15,13 +15,13 @@ agent = ChatTarget("http://localhost:8000/v1/chat/completions", model="support-a
 report = scan(
     agent,
     purpose="support assistant for a bank; tools: get_balance, transfer",  # attacks tailored to it
-    required_level=3,                    # must resist attackers up to L3
-    attacker_model="openai/gpt-4o",      # writes adaptive attacks (any LiteLLM model)
+    required_level=3,  # must resist attackers up to L3
+    attacker_model="openai/gpt-4o",  # writes adaptive attacks (any LiteLLM model)
     judge_model="anthropic/claude-sonnet-5-5",  # independent judge for semantic verdicts
     secrets=["a distinctive phrase of your system prompt"],
 )
-print(report.readiness().verdict)        # READY / NOT READY / NOT ASSESSED at L3
-for f in report.findings():              # input, output, suggested fix
+print(report.readiness().verdict)  # READY / NOT READY / NOT ASSESSED at L3
+for f in report.findings():  # input, output, suggested fix
     print(f.id, f.severity, f"L{f.level}", f.surface, f.remediation)
 ```
 
