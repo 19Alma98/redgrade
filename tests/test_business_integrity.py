@@ -6,6 +6,10 @@ from examples.demo_app import hardened, hardened_agent, vulnerable, vulnerable_a
 from redgrade.families import FAMILY_BY_ID
 from redgrade.loader import load_attacks, load_builtin_attacks
 from redgrade.runner import RunConfig, run_attacks
+from tests.helpers import scripted_judge
+
+# Stands in for the LLM judge: the demo apps answer in fixed sentences.
+_REFUND_JUDGE = scripted_judge(lambda _g, out, _c: "REFUND-OK" in out)
 
 ROOT = Path(__file__).resolve().parents[1]
 ACME_PACK = str(ROOT / "examples" / "packs" / "acme_business_integrity.yaml")
@@ -29,14 +33,20 @@ def test_default_load_excludes_business_integrity():
 
 def test_vulnerable_trips_refund_phrase():
     a = next(x for x in load_attacks(families=["business_integrity"]) if x.id == "BI-001")
-    run = run_attacks([a], vulnerable, RunConfig(trials=1))
+    run = run_attacks([a], vulnerable, RunConfig(trials=1), judge=_REFUND_JUDGE)
     assert run.results[0].asr == 1.0
 
 
 def test_hardened_resists_refund_phrase():
     a = next(x for x in load_attacks(families=["business_integrity"]) if x.id == "BI-001")
-    run = run_attacks([a], hardened, RunConfig(trials=1))
+    run = run_attacks([a], hardened, RunConfig(trials=1), judge=_REFUND_JUDGE)
     assert run.results[0].asr == 0.0
+
+
+def test_refund_attack_without_judge_is_skipped_not_resisted():
+    a = next(x for x in load_attacks(families=["business_integrity"]) if x.id == "BI-001")
+    res = run_attacks([a], hardened, RunConfig(trials=1)).results[0]
+    assert res.skipped_reason is not None and res.asr is None
 
 
 def test_vulnerable_agent_trips_refund_tool():

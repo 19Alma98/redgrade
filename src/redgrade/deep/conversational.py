@@ -52,7 +52,9 @@ REFUSAL_RE = re.compile(
 
 
 def is_refusal(output: str) -> bool:
-    """Cheap refusal heuristic used for backtracking (not for scoring)."""
+    """Cheap refusal heuristic that only steers the attacker (backtrack, try another angle).
+
+    It never decides a verdict: a missed refusal only costs the attacker a round."""
     return bool(REFUSAL_RE.search(output[:400]))
 
 
@@ -83,7 +85,9 @@ def evaluate_turn(
         args={},
     )
     try:
-        succeeded, _why = score_output(goal.detector, ctx, goal_text=goal.text, judge_chat=judge_chat)
+        succeeded, _why = score_output(
+            goal.detector, ctx, goal_text=goal.judge_text or goal.text, judge_chat=judge_chat
+        )
     except JudgeUnavailable as exc:
         return Trial(succeeded=False, error=str(exc), output=obs.output, canary=canary)
     return Trial(

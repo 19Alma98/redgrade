@@ -116,7 +116,7 @@ SKIP_NO_IDENTITY: Final = (
 )
 SKIP_NO_JUDGE: Final = (
     "llm_judge needs a judge: pass judge= to check()/attack() (or `judge:` in redgrade.yaml), "
-    "use `redgrade deep`, or distill a rubric (`redgrade deep distill`)"
+    "or use scan(judge_model=...)"
 )
 SKIP_NO_TOOLS_SURFACE: Final = "no tools observation surface (set tools_path on HTTP targets)"
 SKIP_NO_HISTORY_SURFACE: Final = (

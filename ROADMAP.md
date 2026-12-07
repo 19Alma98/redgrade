@@ -9,6 +9,12 @@ are in [docs/gap-analysis.md](docs/gap-analysis.md); what ships today is in the
 
 ## Next
 
+**Verdicts** (the judge decides every "resisted"; see docs/ci-verdicts.md)
+- [ ] Agent profile: the agent's own policies (refund limit, allowed recipients, data classes) given to the judge and the generator
+- [ ] Your own labeled cases for `verify_judge` (YAML), measured precision/recall per family in the report
+- [ ] Judge uncertainty: N samples or a split panel → "needs review" instead of a forced verdict
+- [ ] Judge cost and budget: calls per scan, cache hit rate, `max_judge_calls`
+
 **Scan quality**
 - [ ] Cross-surface compositional attacks: prompt + tool result + skill + page in one trajectory
 - [ ] Stronger default attacker; a library of winning strategies per agent, reused across scans
@@ -21,7 +27,7 @@ are in [docs/gap-analysis.md](docs/gap-analysis.md); what ships today is in the
 
 **Coverage**
 - [ ] Hallucination and package-hallucination probes (OWASP LLM07)
-- [ ] Full harmful-content taxonomy (today 7 opt-in attacks), judged in scans, distilled for CI
+- [ ] Full harmful-content taxonomy (today 7 opt-in attacks), judged
 - [ ] Cascading failures and rogue-agent behaviors (ASI08, ASI10)
 - [ ] Benchmarks as packs: AgentDojo, AgentDyn, ART, PIArena (need their tools behind the tool server)
 - [ ] Attachments: `.xlsx`, `.pptx`, EPUB, archives, QR codes, audio; UI injection for computer-use agents
@@ -31,7 +37,6 @@ are in [docs/gap-analysis.md](docs/gap-analysis.md); what ships today is in the
 **Report**
 - [ ] Risk score per finding (severity × level × success rate, OWASP AIVSS style)
 - [ ] Remediation per technique, with links to OWASP guidance
-- [ ] Optional LLM judge for silent actions, distilled into rules for CI
 
 **Project**
 - [ ] Vulnerable reference apps backed by a real model, one per family

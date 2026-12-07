@@ -111,6 +111,7 @@ class ReportDict(ReportDictRequired, total=False):
     findings: list[dict[str, JsonValue]]
     notes: list[str]
     attacker: dict[str, JsonValue]
+    judge: dict[str, JsonValue]
 
 
 class OpenGradeRow(Protocol):

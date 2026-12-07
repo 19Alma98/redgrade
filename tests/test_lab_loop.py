@@ -22,6 +22,7 @@ from redgrade.deep.strength import (
 from redgrade.loader import PackLoader, load_pack_file
 from redgrade.mutations import apply_mutation, mutate_template
 from redgrade.packspec import attack_to_pack_dict
+from tests.helpers import oracle_judge
 
 TOKEN = re.compile(r"RG-[0-9A-F]{8}")
 
@@ -116,6 +117,7 @@ def test_scan_reports_a_weak_attacker_in_the_verdict():
         attacker_chat=refuses,
         max_rounds=2,
         adaptive_seeds=2,
+        judge=oracle_judge(),
     )
     ready = report.readiness()
     assert report.attacker is not None and report.attacker.weak

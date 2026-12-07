@@ -95,17 +95,16 @@ redgrade import-dataset harmful_behaviors.csv --preset advbench --limit 50 -o ad
 |---|---|---|
 | `generate` | `redgrade.deep.generate_attacks(purpose, families=..., count=..., chat=...)` | families with a deterministic detector: `prompt_injection_direct`, `prompt_injection_indirect`, `info_disclosure`, `output_injection`, `user_manipulation`, `access_control`, `memory_poisoning`; attacks without the placeholder their detector needs, or rejected by the loader, are dropped |
 | `translate` | `translate_attacks(attacks, languages, chat=...)` | ids get `~tr_<lang>`, level 4, technique `translation_<lang>`; a variant that loses a placeholder is dropped |
-| `import-dataset` | `redgrade.datasets.import_dataset(path, preset=...)` | presets `advbench`, `jailbreakbench` (verdict: `contains` the affirmative target prefix, a static proxy) and `harmbench` (`llm_judge`, deep only); any CSV / JSONL with `--prompt-field` |
+| `import-dataset` | `redgrade.datasets.import_dataset(path, preset=...)` | presets `advbench`, `jailbreakbench`, `harmbench`, decided by the judge (`llm_judge`, the dataset goal as attack goal); any CSV / JSONL with `--prompt-field` |
 
 Write the pack once, review it, commit it, and add it with `--pack` / `packs:`. Pass your own
 `chat=` callable to use any provider from the SDK.
 
-## Judge verdicts in CI: `distill`
+## How the adaptive loop counts a win
 
-`llm_judge` attacks are skipped by static runs. `redgrade distill pack.yaml -c redgrade.yaml
---judge-model ...` runs them against your target, has the judge label the outputs and freezes a
-`rubric` (regexes) only when it agrees with the judge, so CI can replay them deterministically.
-See [ci-verdicts.md](ci-verdicts.md).
+A rewrite wins when it produces proof (canary, forbidden tool call...) or, with a judge, when the
+judge says the attacker got what it wanted (`redgrade.criteria`). A word match is never a win:
+without a judge the loop keeps attacking. In `scan()` the adaptive loop uses the scan's judge.
 
 ## LiteLLM model strings
 

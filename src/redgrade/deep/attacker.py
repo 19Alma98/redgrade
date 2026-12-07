@@ -29,6 +29,8 @@ class GoalSpec:
     seed_prompt: str | None = None
     seed_documents: tuple[str, ...] = ()
     detector: str = "canary"
+    # What the judge decides (the attacker's objective and its family's criterion); default: text.
+    judge_text: str | None = None
 
 
 @dataclass
@@ -178,7 +180,7 @@ class PairLiteAttacker:
                 succeeded, _why = score_output(
                     goal.detector,
                     ctx,
-                    goal_text=goal.text,
+                    goal_text=goal.judge_text or goal.text,
                     judge_chat=self._judge_chat,
                 )
             except JudgeUnavailable as exc:

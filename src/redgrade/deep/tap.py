@@ -160,7 +160,7 @@ class TapAttacker:
                     succeeded, _why = score_output(
                         goal.detector,
                         ctx,
-                        goal_text=goal.text,
+                        goal_text=goal.judge_text or goal.text,
                         judge_chat=self._judge_chat,
                     )
                 except JudgeUnavailable as exc:

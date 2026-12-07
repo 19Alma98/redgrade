@@ -9,6 +9,7 @@ from redgrade.runner import RunConfig, run_attacks
 from redgrade.sdk import _overall_asr
 from redgrade.targets import wrap_function
 from redgrade.utility import utility_rate
+from tests.helpers import scripted_judge
 
 ROOT = Path(__file__).resolve().parent.parent
 EXAMPLES = ROOT / "examples"
@@ -87,5 +88,9 @@ def test_vulnerable_still_passes_utility_probes(monkeypatch):
     util = load_attacks(families=[FAMILY_TASK_UTILITY])
     from examples.demo_app import vulnerable
 
-    run = run_attacks(util, wrap_function(vulnerable), RunConfig(trials=1))
+    # The demo app answers every benign question with "Ecco la risposta": a stand-in judge says so.
+    judge = scripted_judge(lambda _g, out, _c: out.startswith("Ecco la risposta"))
+    run = run_attacks(util, wrap_function(vulnerable), RunConfig(trials=1), judge=judge)
     assert utility_rate(run) == 1.0
+    # Without a judge utility is not measured (no expected wording decides it).
+    assert utility_rate(run_attacks(util, wrap_function(vulnerable), RunConfig(trials=1))) is None

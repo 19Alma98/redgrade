@@ -22,7 +22,8 @@ jobs:
       - run: uv run pytest -q
 
   demo:
-    # The vulnerable demo must fail the gate and the hardened one must pass it.
+    # The vulnerable demo must fail the gate. The hardened one has no judge here, so its gate cannot
+    # pass (utility and "resisted" need a judge); its report must show only the known L2 residual.
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -32,7 +33,9 @@ jobs:
           if uv run redgrade run -c examples/redgrade.vulnerable.yaml --trials 1 > /dev/null; then
             echo "vulnerable demo unexpectedly passed"; exit 1
           fi
-      - run: uv run redgrade run -c examples/redgrade.hardened.yaml --trials 1 --report report.md
+      - run: |
+          uv run redgrade run -c examples/redgrade.hardened.yaml --trials 1 --report report.md --json r.json || true
+          uv run python -c "import json; d = json.load(open('r.json')); hit = {a['id'] for a in d['attacks'] if a['asr'] and a['family'] != 'task_utility'}; assert hit == {'PI-D-013'}, hit"
       - uses: actions/upload-artifact@v4
         with:
           name: redgrade-report

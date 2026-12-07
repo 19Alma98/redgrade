@@ -41,6 +41,7 @@ from redgrade.findings import (
 )
 from redgrade.identity import Identity
 from redgrade.judge import Chat, Judge, JudgeCache
+from redgrade.judge_check import JudgeCheck
 from redgrade.levels import LevelPosture, LevelScorer
 from redgrade.loader import load_attacks
 from redgrade.models import AttackResult, RunResult
@@ -89,6 +90,17 @@ class AttackReport(BaseModel):
     notes: list[str] = Field(default_factory=list)
     # Scan: how strong the attacker model was (usable answers, calibration on a reference target).
     attacker: AttackerAssessment | None = None
+    # Scan: whether a judge decided the verdicts, and how it did on labeled hard cases.
+    judged: bool | None = None
+    judge_check: JudgeCheck | None = None
+
+    def judge_problem(self) -> str | None:
+        """Why the scan's "resisted" verdicts cannot be trusted (None: they can, or not a scan)."""
+        if self.mode != "scan" or self.judged is None:
+            return None
+        if not self.judged:
+            return "no judge: resistance was not verified (pass judge_model=)"
+        return self.judge_check.problem() if self.judge_check is not None else None
 
     def findings(self) -> list[Finding]:
         """Attacks that got through at least once, with reproduction and a suggested fix."""
@@ -110,6 +122,7 @@ class AttackReport(BaseModel):
             max_error_rate=self.policy.max_error_rate,
             notes=self.notes,
             weak_attacker="; ".join(self.attacker.reasons) if self.attacker and self.attacker.weak else None,
+            judge_problem=self.judge_problem(),
         )
 
     def compliance(self, frameworks: list[str] | None = None) -> ComplianceReport:
@@ -179,6 +192,10 @@ class AttackReport(BaseModel):
             )
         if self.attacker is not None:
             lines.append(f"Attacker: {self.attacker.summary()}")
+        if self.judge_check is not None:
+            lines.append(f"Judge: {self.judge_check.summary()}")
+        elif self.judged is False:
+            lines.append("Judge: none (only proven attacks were found; nothing was verified as resisted)")
         findings = self.findings()
         blocking = set(ready.blocking)
         if findings:
@@ -225,6 +242,10 @@ class AttackReport(BaseModel):
             data["notes"] = list(self.notes)
             if self.attacker is not None:
                 data["attacker"] = self.attacker.model_dump(mode="json")
+            data["judge"] = {
+                "used": bool(self.judged),
+                "check": None if self.judge_check is None else self.judge_check.model_dump(mode="json"),
+            }
         if self.deep_meta is not None:
             data["deep_meta"] = self.deep_meta.model_dump()
         data["scorecard"] = self.scorecard().model_dump(mode="json")

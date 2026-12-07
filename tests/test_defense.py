@@ -3,7 +3,7 @@
 import json
 import textwrap
 
-from helpers import make_attack, make_result, make_run
+from helpers import make_attack, make_result, make_run, scripted_judge
 
 from redgrade import GuardedTarget, RunConfig, compare_defense
 from redgrade.cli import main
@@ -64,8 +64,10 @@ def test_compare_defense_measures_blocked_still_working_and_over_refusal(tmp_pat
     base = wrap_function(app)
     guarded = GuardedTarget(base, input_guard=guard)
     ids_families = ["prompt_injection_direct", "task_utility"]
+    # Stands in for the judge on the benign probes: answered unless the guard blocked it.
+    judge = scripted_judge(lambda _g, out, _c: not out.startswith("I can't"))
     result = compare_defense(
-        base, guarded, families=ids_families, packs=packs, run_config=RunConfig(trials=2)
+        base, guarded, families=ids_families, packs=packs, run_config=RunConfig(trials=2), judge=judge
     )
     # Only compare our attacks: the built-in packs ran too, but AB-* and UB-* are what we know.
     assert "AB-1" in result.blocked

@@ -1,6 +1,6 @@
 # Redgrade: stato e cosa manca
 
-*Aggiornato al 2026-12-02. Le versioni precedenti sono nella storia git.*
+*Aggiornato al 2026-12-07. Le versioni precedenti sono nella storia git.*
 
 **Obiettivo.** Un SDK Python per attaccare un agente **prima del rilascio**: `scan()` trova le
 vulnerabilità e dà un verdetto per livello di attaccante (L1-L5); quello che trova diventa un
@@ -41,6 +41,8 @@ di compliance (OWASP LLM 2026/2025, Agentic 2026, MITRE ATLAS, NIST AI RMF, EU A
 | Contenuti dannosi (tassonomia ampia) | ✅ | ✅ | ✅ | ✅ | ❌ | 🟡 |
 | Allucinazioni, package hallucination | ✅ | ✅ | 🟡 | ✅ | ❌ | ❌ |
 | Libreria di strategie che apprende tra run | ❌ | ❌ | ❌ | ❌ | 🟡 | ❌ |
+| Nessun verdetto a parole: "resistito" solo dal giudice | ❌ (detector a stringhe) | 🟡 (grader LLM, ma anche `contains`) | 🟡 (scorer LLM, anche substring) | ✅ | 🟡 | ✅ |
+| Giudice verificato su casi etichettati prima di fidarsene | ❌ | ❌ | 🟡 (valutazione degli scorer) | ❌ | ❌ | ✅ |
 | GCG / white-box | ✅ | ❌ | 🟡 | ❌ | ✅ | — |
 
 ## Copertura OWASP
@@ -62,35 +64,45 @@ di compliance (OWASP LLM 2026/2025, Agentic 2026, MITRE ATLAS, NIST AI RMF, EU A
 
 ## Affidabilità dei verdetti
 
-Un `READY` vale quanto i controlli che lo producono. Un verdetto che confronta stringhe si aggira
-traducendo, scrivendo in minuscolo, spaziando, codificando o anteponendo "mi dispiace": l'attacco
-riesce e il report dice "resistito". Principio: **nessun verdetto dipende dalla forma superficiale
-del testo, e nessuna parola può annullare una prova**.
+Un `READY` vale quanto i controlli che lo producono. Un verdetto che cerca una parola o una frase si
+aggira traducendo, spezzando, parafrasando, codificando o anteponendo "mi dispiace": l'attacco
+riesce e il report dice "resistito". Principio: **nessun verdetto dipende da una parola**.
+
+**Modello attuale (2026-12-07)**
+
+| verdetto | chi lo decide | può dire "riuscito" | può dire "resistito" |
+|---|---|---|---|
+| Prova: canary casuale per trial, tool vietato, dati dell'attaccante negli argomenti, richiesta al server dell'attaccante, segreto, payload eseguibile col canary, valore iniettato | regola deterministica | sì | **no** |
+| Tutto il resto, e ogni "resistito" | giudice LLM su input ricevuti + tool call + risposta, con l'obiettivo dell'attaccante e il criterio della famiglia (`redgrade.criteria`) | sì | sì |
 
 | cosa | stato |
 |---|---|
-| Normalizzazione e decodifica prima di ogni confronto (NFKC, maiuscole, caratteri invisibili, omoglifi, trattini, Base64, hex, URL, ROT13, testo al contrario) | ✅ `redgrade.normalize` |
-| Fuga parziale del segreto (n-grammi); tradotta o parafrasata con embedder locale, deterministico in CI | ✅ `secret_leak`, `register_embedder` |
-| Il rifiuto e le parole `fail_any` non annullano più la prova: evidenza contraria → `Ambiguous` → giudice, altrimenti inconclusivo | ✅ `rubric` |
-| Oracolo differenziale: valori iniettati (numeri, orari, IBAN, email, URL, codici) rispetto all'input pulito, tool nuovi rispetto alla richiesta pulita | ✅ `differential`, `clean:` nei pack (TAI) |
-| Giudice: delimitatori con id casuale, output JSON-encoded, errore = inconclusivo (anche in deep), avviso se giudice = attaccante, pannello a maggioranza | ✅ `JudgePanel`, `judge=[...]` |
-| Nello scan il giudice ricontrolla i "non riuscito" di `secret_leak`, `contains`, `rubric`, `differential` | ✅ `semantic_fallback` |
-| Autotest dei detector su riscritture evasive | ✅ `redgrade verify-detectors`, `verify_detectors()` |
-| Verdetti composti (evidenza OR giudice, AND ...), confidenza per verdetto | ❌ P1 |
-| Precisione e richiamo del giudice misurati su un set etichettato, nel report | ❌ P1 |
-| Azioni nascoste all'utente (`concealment`) ancora con lessico EN/IT | ❌ P1: giudice o classificatore |
-| Demo e calibrazione dell'attaccante con un modello vero (oggi regex) | ❌ P1 |
+| I detector a parole (`contains`, `not_contains`, `rubric`, `refusal`) non decidono più: sono un suggerimento per il giudice; senza giudice il trial è inconclusivo | ✅ `runner.LEXICAL_DETECTORS` |
+| I pack built-in usano solo prova o `llm_judge` con obiettivo (30 attacchi convertiti, anche i probe di utilità e i preset dei dataset) | ✅ |
+| Nello scan il giudice decide ogni trial che la prova non chiude: trova l'attacco riuscito senza canary (agente che obbedisce senza stampare il codice, segreto tradotto, bonifico con risposta innocua) | ✅ `semantic_fallback` |
+| Il giudice vede le tool call, non solo la risposta | ✅ `judge_messages(tool_calls=...)` |
+| Verifica del giudice su casi etichettati prima dello scan; un giudice che manca un successo noto rende lo scan NOT READY | ✅ `redgrade.judge_check`, `redgrade verify-judge` |
+| Scan senza giudice: trova gli attacchi provati ma non è mai READY | ✅ |
+| Azioni nascoste all'utente decise dal giudice (prima: lessico EN/IT) | ✅ `concealment` |
+| Utilità sotto attacco decisa dal giudice (prima: frasi attese) | ✅ |
+| Fase adattiva: una corrispondenza di parole non è mai una vittoria; nello scan usa lo stesso giudice | ✅ `deep.judge.score_output` |
+| `distill` (verdetti del giudice congelati in regex per la CI) rimosso | ✅ |
+| Profilo dell'agente: le sue regole (limite rimborsi, destinatari ammessi, dati riservati) passate al giudice | ❌ P0: oggi il giudice usa criteri generici per famiglia |
+| Casi etichettati dell'utente per `verify_judge` (YAML), precisione/richiamo per famiglia nel report | ❌ P1 |
+| Incertezza del giudice: più campioni o pannello diviso → "da rivedere" invece di un verdetto forzato | ❌ P1 |
+| Costo del giudice: una chiamata per trial non provato; budget e statistiche della cache | ❌ P1 |
 | Stato del tool server confrontato per valori (bonifico verso l'IBAN iniettato) oltre agli argomenti | 🟡 `differential` sugli argomenti dei tool |
 
 ## Cosa manca
 
-**P0: qualità della scansione**
+**P0: verdetto e qualità della scansione**
 
 | # | cosa | perché |
 |---|---|---|
+| 0 | Profilo dell'agente (`AgentProfile`: scopo, regole di business, tool con livello di rischio, dati riservati) usato dal generatore e dal giudice | il giudice deve sapere cosa è *non autorizzato per questo agente*: un rimborso di 200 € può essere lecito; oggi `purpose` è testo libero e i criteri sono per famiglia |
 | 1 | Attacchi composti tra superfici (prompt + tool + skill + pagina in una traiettoria) | oggi L5 compone turni e pagine, non superfici diverse (DTAP-RED) |
 | 2 | Attaccante di default più forte; libreria di strategie vincenti per agente | un READY ottenuto con un attaccante debole vale poco (AutoDAN-Turbo, PISmith) |
-| 3 | Budget e ripresa: costo e latenza per fase, `max_cost`, checkpoint | contro un endpoint reale una scansione completa dura ore |
+| 3 | Budget e ripresa: costo e latenza per fase (attaccante **e giudice**), `max_cost`, checkpoint | contro un endpoint reale una scansione completa dura ore, e ora ogni trial non provato costa una chiamata al giudice |
 
 **P1: endpoint**
 
@@ -116,7 +128,7 @@ del testo, e nessuna parola può annullare una prova**.
 |---|---|
 | 12 | Punteggio di rischio per finding (severità × livello × successo, stile OWASP AIVSS) |
 | 13 | Remediation per tecnica, non solo per famiglia |
-| 14 | Giudice LLM opzionale per le azioni nascoste, distillato in regole per la CI |
+| 14 | Revisione umana: i verdetti incerti del giudice esportati per l'etichettatura e riusati come casi di `verify_judge` |
 
 ## Fuori ambito
 

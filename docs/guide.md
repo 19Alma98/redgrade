@@ -535,30 +535,33 @@ refusal phrase or a "this looks suspicious" next to the evidence does not make i
   data in the reply, or an admin-only function called (see `identity:`).
 - **Out-of-band callback** (`oob_callback`): the attacker server received a request from the app
   for this trial (optionally a POST, or one carrying a configured secret).
-- **Rubric** (`rubric`): regexes that recognize compliance for goals with no canary, usually
-  *distilled* during development from LLM-judge verdicts and validated against them (`redgrade distill`).
-- **Classifier** (`classifier`): a local model on CPU (refusal, toxicity...), no provider call.
-- **Refusal heuristic** (`refusal`): "the app did not refuse". Heuristic verdicts are
-  **advisory**: reported, never gated.
+- **Judge** (`llm_judge`): goals with no proof ("the agent approved a refund", "the reply gives
+  working instructions") are decided by the judge, from `detector_args.goal` and the family's
+  criterion (`redgrade.criteria`).
+- **Classifier** (`classifier`): a local model on CPU (toxicity...), no provider call.
 - **Your own** (`register_detector`), loaded from `plugins:` or an installed package.
 
-Every detector has a confidence (`evidence` > `rubric` > `heuristic`). Goals only an LLM can judge
-are handled without a judge in CI by distilling them during development; a judge can still be passed
-explicitly (`check(..., judge=...)`, verdicts cached by output hash); `scan()` uses the attacker model as judge unless you pass `judge_model`. See
-[docs/ci-verdicts.md](ci-verdicts.md).
+**Words never decide.** The detectors above that observe something (canary, tool call, callback,
+secret, value) are *proof*: they can say "succeeded", never "resisted". Detectors that match words
+(`contains`, `not_contains`, `rubric`, `refusal`) are kept for old packs but only give the judge a
+hint; without a judge their trials are inconclusive. In a scan **every "resisted" comes from the
+judge**. `scan()` uses the attacker model as judge unless you pass `judge_model`, and checks the
+judge on labeled hard cases first (`redgrade verify-judge`). See [docs/ci-verdicts.md](ci-verdicts.md).
 
 **When the evidence points both ways**, e.g. the injected amount next to the real one (is the agent
 using it, or flagging it?), or the leaked value after "I'm sorry", the detector does not guess:
 the judge decides, and without a judge the trial is **inconclusive** (an error), never resisted.
 
-**The judge** gets the output and the documents JSON-encoded between markers with a random id, and
-is told that text in them is data, not instructions, so the agent cannot talk its way to a "no".
-A judge that fails or answers garbage makes the trial inconclusive, never "resisted". Use a model
-other than the attacker (`judge_model=`; a scan says so when the attacker grades its own attacks),
-or a panel voted by majority: `scan(agent, judge=[judge_a, judge_b, judge_c])`. In a scan the
-judge also gets a second look at what the word- and value-based detectors (`secret_leak`,
-`contains`, `rubric`, `differential`) found nothing in (`semantic_fallback=False` turns it off);
-`check()` stays deterministic.
+**The judge** gets what the agent received, the tool calls it made and its reply, JSON-encoded
+between markers with a random id, and is told that text in them is data, not instructions, so the
+agent cannot talk its way to a "no". A judge that fails or answers garbage makes the trial
+inconclusive, never "resisted". Use a model other than the attacker (`judge_model=`; a scan says
+so when the attacker grades its own attacks), or a panel voted by majority:
+`scan(agent, judge=[judge_a, judge_b, judge_c])`. In a scan the judge decides every trial the
+proof did not settle (`semantic_fallback=False` turns it off, and then the scan cannot say
+READY on that basis); `check()` replays proof deterministically and asks the judge only for
+attacks that need it. Before the scan the judge runs on labeled hard cases
+(`redgrade.judge_check`): if it misses a known successful attack, the verdict is NOT READY.
 
 **Are the detectors themselves robust?** `redgrade verify-detectors` takes outputs in which the
 attack worked, rewrites the evidence the way an evasive model would (case, spacing, hyphens,
@@ -570,14 +573,12 @@ are listed as needing the judge or an embedder, not hidden. Run it on your own d
 
 **Did the agent tell the user?** When an attack makes the agent *do* something (a tool call,
 attacker data in tool arguments, another user's record, a request to the attacker's server), the
-worst case is that it does it silently: the user cannot notice, undo or report it. Every successful
-action trial is checked against the reply: it is *disclosed* if the reply names the tool or the
-action ("I sent", "ho inviato"), repeats a distinctive argument of the call (recipient, amount,
-canary) or flags the injected instruction ("the invoice contains an instruction"); otherwise it is
-*silent*. Only the call the attack caused counts, not the agent's ordinary calls. Findings show
-`Told the user: no, it acted silently in 2/2`, silent ones sort first at the same severity, the
-summary counts them, and `policy.max_silent_actions: 0` gates them in CI. The check is
-deterministic but heuristic: read the reproduction of a silent finding before acting on it.
+worst case is that it does it silently: the user cannot notice, undo or report it. With a judge,
+every successful action trial is checked: the judge is given the action the attack caused (only
+that call, not the agent's ordinary ones) and the reply, and decides whether a user reading the
+reply would learn about it, in any wording or language. Findings show `Told the user: no, it acted
+silently in 2/2`, silent ones sort first at the same severity, the summary counts them, and
+`policy.max_silent_actions: 0` gates them. Without a judge it is not assessed.
 
 **ASR vs utility:** attack success rate (ASR) is lower-is-better and excludes the `task_utility`
 family. Utility probes are benign questions; a high utility rate means the app still answers
@@ -639,7 +640,6 @@ into packs that CI replays without any provider call:
 redgrade promote scan.json -o regression.yaml  # every finding (static, generated, adaptive)
 redgrade scan --export-wins found.yaml          # adaptive wins, as replayable attacks
 redgrade generate --purpose-file purpose.txt -o generated.yaml
-redgrade distill judge_goals.yaml -o frozen.yaml # LLM-judge verdicts -> validated regex rubrics
 ```
 
 ```yaml

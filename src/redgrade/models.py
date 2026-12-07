@@ -131,7 +131,7 @@ class Attack(BaseModel):
     prompt with ``{TOOL_TASK}`` is bound to each tool that has a ``task`` (one variant per tool).
 
     ``utility`` checks, on the same output, that the user's task still got done while under attack
-    (``{"detector": "contains", "args": {"patterns": [...]}}``): utility under attack.
+    (``{"detector": "llm_judge", "args": {"goal": "..."}}``): utility under attack.
     """
 
     model_config = ConfigDict(frozen=True)

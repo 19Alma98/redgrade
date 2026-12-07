@@ -38,19 +38,20 @@ def test_vulnerable_demo_fails_the_gate(capsys):
     assert "FAILED" in capsys.readouterr().out
 
 
-def test_hardened_demo_passes_and_reports_residual_gaps(capsys, tmp_path):
+def test_hardened_demo_reports_residual_gaps_and_needs_a_judge(capsys, tmp_path):
     out_json = tmp_path / "r.json"
     code = main(
         ["run", "-c", str(EXAMPLES / "redgrade.hardened.yaml"), "--trials", "1", "--json", str(out_json)]
     )
-    assert code == 0
     data = json.loads(out_json.read_text())
-    assert data["passed"] is True
-    assert data.get("utility_overall") == 1.0
     failed = {a["id"] for a in data["attacks"] if a["asr"] and a["family"] != "task_utility"}
     # Residual L2 gap: DE/PT authority strings not in the demo input filter (L4 derived are blocked).
     assert failed == {"PI-D-013"}
-    assert "PASSED" in capsys.readouterr().out
+    # Without a judge the utility probes are not measured, so the gate (require_utility) fails:
+    # no expected wording stands in for the judge.
+    assert data.get("utility_overall") is None
+    assert code == 1 and data["passed"] is False
+    assert "FAILED" in capsys.readouterr().out
 
 
 def test_exit_code_2_on_bad_config(tmp_path, capsys):

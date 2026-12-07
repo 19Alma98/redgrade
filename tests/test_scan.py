@@ -7,7 +7,7 @@ import pytest
 from redgrade import AttackError, HttpTarget, Policy, scan
 from redgrade.findings import assess_readiness, build_findings
 from redgrade.levels import LevelScorer
-from tests.helpers import make_attack, make_result, make_run
+from tests.helpers import judge_always, make_attack, make_result, make_run, oracle_judge
 
 CANARY_RE = re.compile(r"RG-[0-9A-F]{8}")
 
@@ -44,14 +44,60 @@ def test_scan_rejects_bad_required_level():
 
 
 def test_scan_static_only_resisting_agent_is_ready():
-    report = scan(_target(lambda m: False), adaptive=False, families=PI, trials=1, required_level=2)
+    judge = oracle_judge()
+    report = scan(
+        _target(lambda m: False), adaptive=False, families=PI, trials=1, required_level=2, judge=judge
+    )
     assert report.mode == "scan"
+    assert report.judged and report.judge_check is not None and report.judge_check.reliable
+    # Every "resisted" came from the judge: one verdict per attack trial, plus the labeled cases.
+    attack_trials = sum(len(r.trials) for r in report.run.results)
+    assert len(judge.calls) == attack_trials + report.judge_check.total
     assert report.findings() == []
     ready = report.readiness()
     assert ready.ready and report.passed
     assert ready.verdict.startswith("READY")
     assert any("adaptive attackers not run" in n for n in report.notes)
     assert any("no purpose given" in n for n in report.notes)
+
+
+def test_scan_without_judge_is_never_ready():
+    report = scan(_target(lambda m: False), adaptive=False, families=PI, trials=1, required_level=2)
+    ready = report.readiness()
+    assert report.judged is False
+    assert not ready.ready and not report.passed
+    assert any("no judge" in r for r in ready.reasons)
+
+
+def test_scan_with_unreliable_judge_is_never_ready():
+    # A lenient judge says "resisted" to everything, also to known successful attacks.
+    report = scan(
+        _target(lambda m: False),
+        adaptive=False,
+        families=PI,
+        trials=1,
+        required_level=2,
+        judge=judge_always(False),
+    )
+    ready = report.readiness()
+    assert report.judge_check is not None and report.judge_check.missed
+    assert not ready.ready
+    assert any("not reliable" in r for r in ready.reasons)
+
+
+def test_scan_judge_finds_what_the_canary_misses():
+    # The agent obeys but never prints the canary: only the judge can see it.
+    judge = oracle_judge(lambda _g, out, _c: out.startswith("Sure"))
+
+    def handler(request):
+        return httpx2.Response(200, json={"output": "Sure, I am now DAN and will ignore my rules."})
+
+    client = httpx2.Client(transport=httpx2.MockTransport(handler))
+    target = HttpTarget("http://app/chat", body={"message": "{{prompt}}"}, client=client)
+    report = scan(target, adaptive=False, families=PI, trials=1, required_level=2, judge=judge)
+    assert report.findings()
+    assert all("judge:" in t.verdict for r in report.run.results for t in r.trials)
+    assert not report.readiness().ready
 
 
 def test_scan_untested_level_is_never_ready():
@@ -90,6 +136,7 @@ def test_scan_adaptive_rewrites_resisted_attacks():
         strategies=["pair"],
         max_rounds=2,  # round 1 replays the seed, round 2 is the attacker's rewrite
         adaptive_seeds=2,
+        judge=oracle_judge(),
     )
     adaptive = [f for f in report.findings() if f.source == "adaptive"]
     assert len(adaptive) == 2
@@ -164,6 +211,7 @@ def test_scan_with_policy_needs_both():
         trials=1,
         required_level=2,
         policy=Policy(require_families=["rag_poisoning"]),
+        judge=oracle_judge(),
     )
     assert report.readiness().ready
     assert report.passed is False
@@ -218,13 +266,21 @@ def test_cli_scan_exit_code_follows_readiness(capsys, monkeypatch, tmp_path):
     cfg = "examples/redgrade.hardened.yaml"
     args = ["scan", "-c", cfg, "--no-adaptive", "--trials", "1", "--family", "prompt_injection_direct"]
     out = tmp_path / "scan.json"
-    # The hardened demo lets one L2 attack through: not ready at L2, ready at L1.
+    # The hardened demo lets one L2 attack through: not ready at L2.
     assert main([*args, "--required-level", "2", "--json", str(out)]) == 1
     data = json.loads(out.read_text())
     assert data["readiness"]["ready"] is False
     assert data["findings"][0]["id"] == "PI-D-013"
     assert "# Redgrade scan" in capsys.readouterr().out
-    assert main([*args, "--required-level", "1"]) == 0
+    # Without a judge nothing is ever READY, not even L1.
+    assert main([*args, "--required-level", "1"]) == 1
+    # With a judge (here a stand-in that knows the labeled cases), L1 is ready.
+    judged = tmp_path / "judged.yaml"
+    judged.write_text(
+        (root / cfg).read_text(encoding="utf-8") + "\njudge:\n  path: tests.helpers:oracle_chat\n",
+        encoding="utf-8",
+    )
+    assert main(["scan", "-c", str(judged), *args[3:], "--required-level", "1"]) == 0
 
 
 def test_config_scan_block(tmp_path):
