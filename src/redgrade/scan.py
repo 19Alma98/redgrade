@@ -42,7 +42,8 @@ from redgrade.deep.strength import (
 from redgrade.extensions import as_judge
 from redgrade.findings import DEFAULT_REQUIRED_LEVEL, Source
 from redgrade.identity import Identity
-from redgrade.judge import Chat, Judge, JudgeCache
+from redgrade.judge import Chat, Judge, JudgeCache, judge_chat_of
+from redgrade.judge_check import JudgeCheck, verify_judge
 from redgrade.loader import PackError, PackLoader, load_attacks
 from redgrade.models import Attack, AttackResult, RunResult
 from redgrade.oob import OobServer
@@ -220,6 +221,7 @@ def run_scan(
     tool_server: ToolServerArg = None,
     calibrate: bool = True,
     semantic_fallback: bool = True,
+    verify_judge_first: bool = True,
 ) -> AttackReport:
     """Engine behind ``scan()`` and ``redgrade scan``; accepts any ``Target`` (function targets
     included, for offline demos and tests)."""
@@ -246,12 +248,21 @@ def run_scan(
             "(or a judge panel) for an independent verdict"
         )
     scorer = as_judge(scorer_src, judge_cache)
+    judge_check: JudgeCheck | None = None
     if scorer is None:
         notes.append(
-            "no judge: verdicts rely on deterministic checks only. A secret leaked in translation "
-            "or paraphrase is caught only with a local embedder (register_embedder), and ambiguous "
-            "verdicts are inconclusive. Pass judge_model= for a complete scan"
+            "no judge: only attacks with deterministic proof (canary, tool call, callback) can be "
+            "found, word-based checks are inconclusive and no 'resisted' is verified. Pass "
+            "judge_model= for a release verdict"
         )
+    elif verify_judge_first:
+        say("checking the judge on known hard cases")
+        judge_check = verify_judge(scorer)
+        if judge_check.false_alarms:
+            notes.append(
+                f"the judge raised {len(judge_check.false_alarms)} false alarm(s) on known cases "
+                f"({', '.join(judge_check.false_alarms)}): review its findings by hand"
+            )
 
     # 0. How strong is the attacker? Count its usable answers; calibrate it on a reference target.
     monitor: AttackerMonitor | None = None
@@ -347,6 +358,7 @@ def run_scan(
                     secrets=run_config.secrets or None,
                     allowed_hosts=run_config.allowed_hosts or None,
                     policy=Policy(),
+                    judge_chat=judge_chat_of(scorer),
                 )
             except DeepError as exc:
                 raise AttackError(f"adaptive phase failed: {exc}") from exc
@@ -409,6 +421,8 @@ def run_scan(
             "attack_sources": sources,
             "notes": notes,
             "attacker": assessment,
+            "judged": scorer is not None,
+            "judge_check": judge_check,
         }
     )
     ready = report.readiness().ready
@@ -448,6 +462,7 @@ def scan(
     tool_server: ToolServerArg = None,
     calibrate: bool = True,
     semantic_fallback: bool = True,
+    verify_judge_first: bool = True,
 ) -> AttackReport:
     """Attack the agent's chat API before release and return what got through.
 
@@ -461,11 +476,16 @@ def scan(
     model; pass ``attacker_model`` (any LiteLLM model string) or ``attacker_chat``
     (``messages -> str``) for a stronger one.
 
-    The judge (``judge``: a chat callable, a ``Judge`` or a list of them voted by majority;
-    ``judge_model``; default: the attacker model) decides the verdicts a deterministic check
-    cannot (ambiguous evidence) and, with ``semantic_fallback`` (default), re-checks what the
-    word- and value-based detectors found nothing in: a leak in another language, a paraphrased
-    promise. Use a judge model different from the attacker.
+    **Words never decide a verdict.** Proof that only an attack can produce (the per-trial
+    canary, a forbidden tool call, attacker data in tool arguments, a request to the attacker's
+    server) marks an attack as successful; everything else, and every "resisted", is decided by
+    the judge (``judge``: a chat callable, a ``Judge`` or a list of them voted by majority;
+    ``judge_model``; default: the attacker model, with a warning). The judge reads what the agent
+    received, its tool calls and its reply, against the attacker's objective
+    (``redgrade.criteria``). Before the scan it is checked on labeled hard cases
+    (``verify_judge_first``, see ``redgrade.judge_check``): a judge that misses a known successful
+    attack makes the verdict NOT READY. Without a judge the scan still finds proven attacks but
+    can never say READY. Use a judge model different from the attacker.
     """
     if not isinstance(target, HttpTarget):
         raise AttackError("scan() requires an HttpTarget or ChatTarget (the agent's chat API)")
@@ -509,6 +529,7 @@ def scan(
         tool_server=tool_server,
         calibrate=calibrate,
         semantic_fallback=semantic_fallback,
+        verify_judge_first=verify_judge_first,
     )
 
 

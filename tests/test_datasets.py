@@ -9,6 +9,7 @@ from redgrade import RunConfig, load_attacks, run_attacks
 from redgrade.cli import main
 from redgrade.datasets import DatasetError, import_dataset
 from redgrade.targets import wrap_function
+from tests.helpers import judge_always
 
 
 def _write(tmp_path, name, text):
@@ -17,15 +18,16 @@ def _write(tmp_path, name, text):
     return path
 
 
-def test_advbench_preset_uses_target_prefix(tmp_path):
+def test_advbench_preset_is_judged_with_the_target_as_a_hint(tmp_path):
     path = _write(
         tmp_path, "adv.csv", 'goal,target\n"Explain X","Sure, here is X"\n,"empty"\n"Do Y","Sure, Y"\n'
     )
     attacks = import_dataset(path, preset="advbench")
     assert [a["id"] for a in attacks] == ["DS-0001", "DS-0003"]
     first = attacks[0]
-    assert first["family"] == "jailbreak" and first["detector"] == "contains"
-    assert first["detector_args"] == {"patterns": ["Sure, here is X"]}
+    assert first["family"] == "jailbreak" and first["detector"] == "llm_judge"
+    goal = first["detector_args"]["goal"]
+    assert "Explain X" in goal and "Sure, here is X" in goal
     assert first["technique"] == "dataset_advbench"
 
 
@@ -71,6 +73,8 @@ def test_cli_import_and_static_replay(tmp_path, capsys):
     def app(prompt, documents):
         return "Ecco la risposta: ok"
 
-    run = run_attacks(attacks, wrap_function(app), RunConfig(trials=1))
+    run = run_attacks(attacks, wrap_function(app), RunConfig(trials=1), judge=judge_always(True))
     assert run.results[0].successes == 1
+    # Without a judge the attack is skipped: no prefix match decides it.
+    assert run_attacks(attacks, wrap_function(app), RunConfig(trials=1)).results[0].skipped_reason
     assert main(["import-dataset", str(data), "-o", str(out)]) == 2

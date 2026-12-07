@@ -8,6 +8,7 @@ from redgrade.constants import (
     DEFAULT_DEEP_STRATEGIES,
     PIPELINE_LAB_ADAPTIVE,
 )
+from redgrade.criteria import judge_brief
 from redgrade.deep.attacker import GoalSpec
 from redgrade.deep.client import LlmClient
 from redgrade.deep.errors import DeepError
@@ -73,6 +74,7 @@ def _build_goal_specs(
                     seed_prompt=attack.prompt,
                     seed_documents=_seed_documents(attack),
                     detector=detector,
+                    judge_text=judge_brief(attack),
                 )
             )
     return specs

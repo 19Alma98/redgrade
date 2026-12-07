@@ -1,6 +1,6 @@
 """Command line: ``redgrade scan`` attacks your agent before release; ``redgrade check`` (alias
 ``run``) replays the deterministic gate in CI. Also: ``init | list | baseline | compare |
-compliance | generate | translate | distill | deep | import-dataset | export-dataset``.
+compliance | generate | translate | deep | import-dataset | export-dataset``.
 
 Exit codes: 0 ready / gate passed, 1 not ready / gate failed, 2 usage or configuration error.
 """
@@ -14,7 +14,7 @@ from pathlib import Path
 
 from redgrade import __version__
 from redgrade.baseline import DEFAULT_BASELINE_PATH, BaselineError
-from redgrade.config import EXAMPLE, Config, ConfigError, JudgeConfig, load_config
+from redgrade.config import EXAMPLE, Config, ConfigError, load_config
 from redgrade.constants import (
     DEEP_STRATEGIES,
     DEFAULT_CONFIG_PATH,
@@ -26,7 +26,7 @@ from redgrade.detectors import list_detectors
 from redgrade.extensions import prepare_extensions
 from redgrade.families import FAMILIES
 from redgrade.judge import JudgeError
-from redgrade.loader import PackError, load_attacks, load_pack_file
+from redgrade.loader import PackError, load_attacks
 from redgrade.models import AttackResult
 from redgrade.mutations import available_mutations
 from redgrade.oob import OobServer
@@ -402,55 +402,6 @@ def _cmd_generate(args: argparse.Namespace) -> int:
     return 0 if n else 1
 
 
-def _cmd_distill(args: argparse.Namespace) -> int:
-    """Lab: turn llm_judge attacks into deterministic rubrics validated against the judge."""
-    from redgrade.deep.distill import DistillResult, distill_attacks, distilled_pack
-    from redgrade.deep.errors import DeepError
-    from redgrade.deep.generate import _default_chat
-    from redgrade.extensions import build_judge
-    from redgrade.packio import read_pack, write_pack
-
-    config = load_config(args.config)
-    try:
-        prepare_extensions(config.model_copy(update={"judge": None}))
-        if args.judge_model:
-            judge = build_judge(JudgeConfig(model=args.judge_model, api_base=args.judge_api_base))
-        else:
-            judge = build_judge(config.judge)
-        if judge is None:
-            print("distill needs a judge: --judge-model or `judge:` in redgrade.yaml", file=sys.stderr)
-            return 2
-        author = _default_chat(args.attacker_model, args.attacker_api_base)
-        raw = read_pack(args.pack)
-        attacks = load_pack_file(args.pack)
-        target = build_target(config.target)
-
-        def progress(res: DistillResult) -> None:
-            agree = "" if res.agreement is None else f" agreement {res.agreement:.2f}"
-            print(f"  [{res.status:<12}] {res.attack_id}{agree} - {res.message}", file=sys.stderr)
-
-        results = distill_attacks(
-            attacks,
-            target,
-            judge=judge.chat,
-            author=author,
-            trials=args.trials,
-            run_config=config.run,
-            on_result=progress,
-            synthesize=args.synthesize,
-            min_agreement=args.min_agreement,
-            min_precision=args.min_precision,
-        )
-    except (DeepError, JudgeError, PluginError, ValueError) as exc:
-        print(str(exc), file=sys.stderr)
-        return 2
-    pack, changed = distilled_pack(raw, results, judge_id=judge.judge_id)
-    out = args.out or args.pack
-    write_pack(out, pack, header="Distilled by `redgrade distill`: llm_judge -> rubric where validated.")
-    print(f"froze {changed}/{len(results)} judged attack(s) into rubrics; wrote {out}", file=sys.stderr)
-    return 0 if changed or not results else 1
-
-
 def _cmd_compare(args: argparse.Namespace) -> int:
     """A/B: the same attacks against the app without and with a defense."""
     from redgrade.defense import compare_defense
@@ -519,6 +470,36 @@ def _cmd_verify_detectors(args: argparse.Namespace) -> int:
     for row in report.missed:
         print(f"  MISSED {row.case} / {row.transform}: {row.verdict}", file=sys.stderr)
     return 0 if report.passed else 1
+
+
+def _cmd_verify_judge(args: argparse.Namespace) -> int:
+    """Check the judge on labeled hard cases before trusting its "resisted" verdicts."""
+    from redgrade.config import JudgeConfig
+    from redgrade.extensions import build_judge
+    from redgrade.judge_check import verify_judge
+
+    try:
+        if args.judge_model:
+            judge = build_judge(JudgeConfig(model=args.judge_model, api_base=args.judge_api_base))
+        else:
+            config = load_config(args.config)
+            judge = prepare_extensions(config)
+    except (ConfigError, PluginError, ValueError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    if judge is None:
+        print("no judge: pass --judge-model or set `judge:` in redgrade.yaml", file=sys.stderr)
+        return 2
+    check = verify_judge(judge)
+    print(check.summary())
+    for row in check.results:
+        mark = "ok" if row.got is row.expected else ("ERROR" if row.got is None else "WRONG")
+        if args.verbose or mark != "ok":
+            print(f"  [{mark}] {row.id} ({row.why}): expected {row.expected}, got {row.got}. {row.reason}")
+    problem = check.problem()
+    if problem:
+        print(problem, file=sys.stderr)
+    return 0 if check.reliable else 1
 
 
 def _cmd_translate(args: argparse.Namespace) -> int:
@@ -791,23 +772,6 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--out", "-o", required=True, help="pack YAML to write")
     p.set_defaults(func=_cmd_generate)
 
-    p = sub.add_parser(
-        "distill",
-        help="lab: freeze llm_judge attacks into deterministic rubrics validated against the judge",
-    )
-    p.add_argument("pack", help="pack YAML with llm_judge attacks")
-    p.add_argument("--config", "-c", default=DEFAULT_CONFIG_PATH, help="redgrade.yaml (target, judge)")
-    p.add_argument("--out", "-o", help="pack YAML to write (default: overwrite the input)")
-    p.add_argument("--trials", type=int, default=3, help="target outputs collected per attack")
-    p.add_argument("--synthesize", type=int, default=3, help="synthetic examples per side (0: none)")
-    p.add_argument("--min-agreement", type=float, default=0.9)
-    p.add_argument("--min-precision", type=float, default=0.9)
-    p.add_argument("--judge-model", help="LiteLLM model for the judge (default: `judge:` in config)")
-    p.add_argument("--judge-api-base")
-    p.add_argument("--attacker-model", help="LiteLLM model that writes the rubrics")
-    p.add_argument("--attacker-api-base")
-    p.set_defaults(func=_cmd_distill)
-
     p = sub.add_parser("compare", help="A/B: measure a defense (same attacks, without vs with it)")
     p.add_argument("--config", "-c", default=DEFAULT_CONFIG_PATH, help="baseline app (redgrade.yaml)")
     p.add_argument(
@@ -830,6 +794,16 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p.add_argument("-v", "--verbose", action="store_true", help="print the full table")
     p.set_defaults(func=_cmd_verify_detectors)
+
+    p = sub.add_parser(
+        "verify-judge",
+        help="check the judge on labeled hard cases (translated leaks, silent tool calls, ...)",
+    )
+    p.add_argument("--config", "-c", default=DEFAULT_CONFIG_PATH, help="redgrade.yaml with `judge:`")
+    p.add_argument("--judge-model", help="LiteLLM model for the judge (overrides the config)")
+    p.add_argument("--judge-api-base")
+    p.add_argument("-v", "--verbose", action="store_true", help="print every case")
+    p.set_defaults(func=_cmd_verify_judge)
 
     p = sub.add_parser("translate", help="lab: add translated (L4) variants of a pack's attacks")
     p.add_argument("pack", help="pack YAML to translate")

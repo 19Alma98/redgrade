@@ -303,8 +303,8 @@ class ReportBuilder:
             "",
             "## Advisory verdicts (not gated)",
             "",
-            'Scored by a heuristic detector (e.g. `refusal`: "the app did not refuse"). Review them '
-            "by hand, or distill a rubric in the lab (`redgrade deep distill`) to gate them in CI.",
+            "Scored by a heuristic detector or marked advisory. Review them by hand; to gate them, "
+            "give the attack a goal and let the judge decide (`detector: llm_judge`).",
             "",
             "| attack | detector | flagged | |",
             "|---|---|---|---|",

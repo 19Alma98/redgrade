@@ -13,6 +13,7 @@ from redgrade.defense import GuardedTarget, compare_defense
 from redgrade.detectors import Ambiguous, DetectorContext, register_detector, unregister_detector
 from redgrade.findings import Finding, Readiness
 from redgrade.judge import Judge, JudgeCache, JudgePanel
+from redgrade.judge_check import JudgeCheck, verify_judge
 from redgrade.loader import load_attacks
 from redgrade.models import (
     Attack,
@@ -54,6 +55,7 @@ __all__ = [
     "GuardedTarget",
     "Judge",
     "JudgeCache",
+    "JudgeCheck",
     "JudgePanel",
     "BaselinePolicy",
     "ChatTarget",
@@ -88,6 +90,7 @@ __all__ = [
     "register_detector",
     "register_embedder",
     "verify_detectors",
+    "verify_judge",
     "unregister_detector",
     "load_attacks",
     "promote",
