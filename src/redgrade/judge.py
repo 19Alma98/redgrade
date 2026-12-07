@@ -210,6 +210,13 @@ class Judge:
         self.judge_id = judge_id
         self.cache = cache
 
+    def with_context(self, context: str, tag: str) -> "Judge":
+        """A copy of this judge that also knows ``context`` (the agent's own policies, see
+        ``AgentProfile``). ``tag`` is part of its id, so cached verdicts never cross contexts."""
+        return Judge(
+            _with_system_context(self.chat, context), judge_id=f"{self.judge_id}+{tag}", cache=self.cache
+        )
+
     def __call__(
         self,
         *,
@@ -229,6 +236,20 @@ class Judge:
         if self.cache is not None:
             self.cache.put(key, verdict)
         return verdict
+
+
+def _with_system_context(chat: Chat, context: str) -> Chat:
+    """Wrap a chat so the operator's context is appended to the judge's system message."""
+
+    def wrapped(messages: list[dict[str, str]]) -> str:
+        out = [dict(m) for m in messages]
+        if out and out[0].get("role") == "system":
+            out[0]["content"] += "\n\n" + context
+        else:
+            out.insert(0, {"role": "system", "content": context})
+        return chat(out)
+
+    return wrapped
 
 
 def _no_chat(_messages: list[dict[str, str]]) -> str:
@@ -252,6 +273,9 @@ class JudgePanel(Judge):
         self.quorum = quorum
         panel_id = "panel(" + ",".join(j.judge_id for j in self.judges) + f";{quorum})"
         super().__init__(_no_chat, judge_id=panel_id, cache=None)
+
+    def with_context(self, context: str, tag: str) -> "JudgePanel":
+        return JudgePanel([j.with_context(context, tag) for j in self.judges], quorum=self.quorum)
 
     def __call__(
         self,

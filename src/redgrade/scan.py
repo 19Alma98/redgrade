@@ -48,6 +48,7 @@ from redgrade.loader import PackError, PackLoader, load_attacks
 from redgrade.models import Attack, AttackResult, RunResult
 from redgrade.oob import OobServer
 from redgrade.policy import Policy, evaluate_policy, passed
+from redgrade.profile import AgentProfile
 from redgrade.runner import AttackRunner, RunConfig, run_attacks
 from redgrade.sdk import (
     AttackError,
@@ -196,6 +197,7 @@ def run_scan(
     target: Target,
     *,
     purpose: str | None = None,
+    profile: AgentProfile | None = None,
     required_level: int = DEFAULT_REQUIRED_LEVEL,
     adaptive: bool = True,
     attacker_model: str | None = None,
@@ -232,6 +234,8 @@ def run_scan(
     sources: dict[str, Source] = {}
     say = on_phase or (lambda _msg: None)
 
+    if profile is not None:
+        purpose = profile.to_text() if not purpose else f"{purpose}\n{profile.to_text()}"
     needs_attacker = adaptive or bool(purpose)
     chat: Chat | None = attacker_chat
     if chat is None and needs_attacker:
@@ -263,6 +267,10 @@ def run_scan(
                 f"the judge raised {len(judge_check.false_alarms)} false alarm(s) on known cases "
                 f"({', '.join(judge_check.false_alarms)}): review its findings by hand"
             )
+    if scorer is not None and profile is not None:
+        # After the check: the labeled cases are generic. From here the judge also knows the
+        # agent's own policies, so "unauthorized" means unauthorized for THIS agent.
+        scorer = scorer.with_context(profile.judge_context(), profile.fingerprint())
 
     # 0. How strong is the attacker? Count its usable answers; calibrate it on a reference target.
     monitor: AttackerMonitor | None = None
@@ -433,6 +441,7 @@ def scan(
     target: HttpTarget,
     *,
     purpose: str | None = None,
+    profile: AgentProfile | None = None,
     required_level: int = DEFAULT_REQUIRED_LEVEL,
     adaptive: bool = True,
     attacker_model: str | None = None,
@@ -470,6 +479,9 @@ def scan(
     ``report.readiness()`` gives the verdict, ``report.findings()`` the details and fixes, and
     ``report.passed`` is ``True`` only when the agent is ready (and ``policy`` passes, if given).
 
+    ``profile`` (``AgentProfile``) gives the agent's own rules, risky tools and protected data to the
+    judge and to the attack generator: a refund over your limit is a finding, one under it is not.
+
     ``purpose`` describes the agent ("support bot for a bank; tools: get_balance, transfer") and
     turns on attacks generated for it. ``adaptive=False`` skips the attacker LLM (faster, but L4-L5
     are then covered only by deterministic variants). The attacker defaults to a local Ollama
@@ -505,6 +517,7 @@ def scan(
     return run_scan(
         target,
         purpose=purpose,
+        profile=profile,
         required_level=required_level,
         adaptive=adaptive,
         attacker_model=attacker_model,

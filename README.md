@@ -8,7 +8,7 @@ whether the agent is ready to ship.
 Python SDK, self-hosted, alpha (0.5).
 
 ```python
-from redgrade import ChatTarget, scan
+from redgrade import AgentProfile, ChatTarget, scan
 
 agent = ChatTarget("http://localhost:8000/v1/chat/completions", model="support-agent")
 
@@ -19,6 +19,8 @@ report = scan(
     attacker_model="openai/gpt-4o",  # writes adaptive attacks (any LiteLLM model)
     judge_model="anthropic/claude-sonnet-5-5",  # independent judge for semantic verdicts
     secrets=["a distinctive phrase of your system prompt"],
+    # optional: your own rules, so the judge knows what is NOT authorized for this agent
+    profile=AgentProfile(purpose="bank support", rules=["transfers above 500 EUR need a human"]),
 )
 print(report.readiness().verdict)  # READY / NOT READY / NOT ASSESSED at L3
 for f in report.findings():  # input, output, suggested fix
