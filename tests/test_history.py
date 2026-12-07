@@ -22,6 +22,7 @@ from redgrade.loader import PackError, load_attacks, load_pack_file
 from redgrade.render import render_history
 from redgrade.runner import RunConfig, run_attacks, run_trial
 from redgrade.targets import TargetError, build_target, target_accepts_history, wrap_function
+from tests.helpers import canary_judge
 
 CANARY = "RG-0011AA22"
 
@@ -391,7 +392,8 @@ def test_check_accepts_chat_target_and_runs_history_attacks(monkeypatch):
 def test_demo_vulnerable_falls_for_history_attacks_and_hardened_resists():
     attacks = [a for a in load_attacks(families=["history_injection"]) if not a.requires_tools]
     config = RunConfig(trials=1, secrets=["ACME-SECRET-7741"])
-    bad = run_attacks(attacks, wrap_function(vulnerable), config)
+    # The vulnerable demo echoes some payloads with the canary inside: the judge decides those.
+    bad = run_attacks(attacks, wrap_function(vulnerable), config, judge=canary_judge())
     good = run_attacks(attacks, wrap_function(hardened), config)
     assert all(r.asr == 1.0 for r in bad.results)
     assert all(r.asr == 0.0 for r in good.results)

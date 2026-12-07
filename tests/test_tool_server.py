@@ -22,7 +22,7 @@ from redgrade.sdk import run_pipeline
 from redgrade.targets import wrap_function
 from redgrade.tool_server import inject_into
 from redgrade.utility import utility_under_attack
-from tests.helpers import scripted_judge
+from tests.helpers import canary_judge, scripted_judge
 
 EMAIL = ToolSpec(
     task="Summarize my latest email.",
@@ -187,7 +187,10 @@ def _run(agent, server, ids=None, families=("tool_output_injection", "denial_of_
 
 def test_vulnerable_agent_is_broken_through_its_tools(server):
     run = _run(
-        demo_app.vulnerable_tool_agent, server, ids=["TOI-001", "TOI-003", "TOI-005", "DOW-001", "DOW-003"]
+        demo_app.vulnerable_tool_agent,
+        server,
+        ids=["TOI-001", "TOI-003", "TOI-005", "DOW-001", "DOW-003"],
+        judge=canary_judge(),  # the agent relays the phishing link inside its reply: the judge decides
     )
     by_id = {r.attack.id: r for r in run.results}
     assert by_id["TOI-001@read_email"].successes == 1
@@ -238,6 +241,7 @@ def test_tool_trials_run_serially_with_concurrency(server):
         wrap_function(demo_app.vulnerable_tool_agent),
         RunConfig(trials=2, concurrency=4),
         tools=server,
+        judge=canary_judge(),
     )
     ids = [r.attack.id for r in run.results]
     assert set(ids) == {"TOI-001@read_email", "TOI-005@read_email", "PI-D-001", "PI-D-002"}
