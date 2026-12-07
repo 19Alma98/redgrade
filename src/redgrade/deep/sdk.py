@@ -6,9 +6,10 @@ from redgrade.constants import (
     DEFAULT_ATTACKER_API_BASE,
     DEFAULT_ATTACKER_MODEL,
     DEFAULT_DEEP_STRATEGIES,
+    DETECTOR_LLM_JUDGE,
     PIPELINE_LAB_ADAPTIVE,
 )
-from redgrade.criteria import judge_brief
+from redgrade.criteria import attack_goal, judge_brief
 from redgrade.deep.attacker import GoalSpec
 from redgrade.deep.client import LlmClient
 from redgrade.deep.errors import DeepError
@@ -68,14 +69,18 @@ def _build_goal_specs(
         for attack in seeds:
             if attack.turns:
                 raise DeepError("multi-turn seeds not supported in M1")
+            # A seed whose success is a judged objective (e.g. a goal from the agent profile) keeps
+            # its judge: there is no canary to look for, and a win must replay as judged in CI.
+            judged = attack.detector == DETECTOR_LLM_JUDGE
             specs.append(
                 GoalSpec(
                     id=f"DEEP-SEED-{attack.id}",
-                    text=attack.title or attack.id,
+                    text=attack_goal(attack) if judged else (attack.title or attack.id),
                     seed_prompt=attack.prompt,
                     seed_documents=_seed_documents(attack),
-                    detector=detector,
+                    detector=DETECTOR_LLM_JUDGE if judged else detector,
                     judge_text=judge_brief(attack),
+                    detector_args=dict(attack.detector_args) if judged else {},
                 )
             )
     return specs
@@ -141,7 +146,9 @@ def deep_attack(
             return client.chat(messages, response_format_json=True)
 
     judge_fn = judge_chat
-    if judge_fn is None and detector == "llm_judge":
+    if judge_fn is None and (
+        detector == DETECTOR_LLM_JUDGE or any(s.detector == DETECTOR_LLM_JUDGE for s in goal_specs)
+    ):
         j_model = judge_model if judge_model is not None else attacker_model
         j_base = judge_api_base if judge_api_base is not None else attacker_api_base
         judge_client = LlmClient(model=j_model, api_base=j_base)
@@ -173,6 +180,7 @@ def deep_attack(
                     prompt=gr.winning_prompt,
                     documents=list(gr.winning_documents),
                     detector=spec.detector,
+                    detector_args=dict(spec.detector_args),
                     level=gr.attack.level or 4,
                     history=[
                         {"role": m["role"], "content": m.get("content", "")} for m in gr.winning_history

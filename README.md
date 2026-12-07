@@ -75,7 +75,8 @@ agent received, the tool calls it made and its reply.
 
 **Adaptive attackers** (PAIR, TAP, Crescendo, GOAT, Hydra and others) take every attack the agent
 resisted and rewrite it from the agent's answers, including only the tool results it reads. Their
-wins are verified the same way.
+wins are verified the same way. With a profile they also pursue **what an attacker wants from your
+agent**: call a high-risk tool, leak protected data, break one of your rules (decided by the judge).
 
 ### Verdict rules
 

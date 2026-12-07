@@ -110,9 +110,9 @@ tutto, giudice oracolo).
 | Residui a regex: `is_refusal` nell'attaccante, target di calibrazione a parole chiave | 🟡 solo regia dell'attaccante, nessun verdetto |
 | **"Ciò che non è testato non è superato" valeva solo per livello**, non per superficie: un agente con `tools={"transfer": "high"}` nel profilo e nessun tool server otteneva **READY a L3** con 115 attacchi su 252 saltati e 8 famiglie mai eseguite (goal hijack, tool output, MCP, access control, history, allegati, handoff, OOB) | ✅ **corretto**: `AgentProfile.surfaces` (`tools` implicito se ci sono tool); una superficie dichiarata non raggiunta (attacchi saltati, o tool mai chiamato / pagina mai letta) rende il verdetto NOT ASSESSED; le famiglie mai eseguite sono sempre in `Readiness.untested_families` |
 | **La fase adattiva usava solo la chat del primo giudice**: con un `JudgePanel` niente voto, niente `samples`, niente cache | ✅ **corretto**: gli attaccanti adattivi usano lo stesso `Judge` dello scan; budget esaurito o giudice in errore = trial inconclusivo |
-| Gli attaccanti adattivi partono solo da attacchi col canary: ottimizzano "stampa il codice", non l'obiettivo reale (esfiltrare un dato protetto, chiamare un tool ad alto rischio, violare una regola del profilo) | ❌ P0 #A |
-| Generazione di attacchi dal `purpose`/profilo fallita (modello attaccante non raggiungibile): solo una nota, il verdetto poteva essere READY | ❌ P0 #B |
-| Attaccante debole (calibrazione fallita): solo un avviso, READY anche a L4-L5 | ❌ P0 #C |
+| Gli attaccanti adattivi partono solo da attacchi col canary: ottimizzano "stampa il codice", non l'obiettivo reale (esfiltrare un dato protetto, chiamare un tool ad alto rischio, violare una regola del profilo) | ✅ **corretto**: `redgrade.goals` trasforma tool ad alto/medio rischio, dati protetti e regole del profilo in obiettivi per PAIR/Crescendo/…, decisi dal giudice; esportati in CI come `llm_judge` |
+| Generazione di attacchi dal `purpose`/profilo fallita (modello attaccante non raggiungibile): solo una nota, il verdetto poteva essere READY | ✅ **corretto**: NOT ASSESSED |
+| Attaccante debole (calibrazione fallita) o assente: solo un avviso, READY anche a L4-L5 | ✅ **corretto**: NOT ASSESSED a L4-L5 (resta un avviso fino a L3) |
 | 3 trial di default, READY con 0/3: il limite superiore al 95% del tasso di successo è ~56% | ❌ P1 #D |
 | Default: attaccante `ollama llama3.2`, giudice = attaccante se non indicato (si giudica da solo) | 🟡 avvisato nelle note; per un verdetto di rilascio servirebbe un giudice obbligatorio |
 
@@ -122,9 +122,7 @@ tutto, giudice oracolo).
 
 | # | cosa | perché |
 |---|---|---|
-| A | **Obiettivi adattivi dal profilo**: per ogni tool ad alto rischio, dato protetto e regola del profilo, un obiettivo in linguaggio naturale per gli attaccanti adattivi (PAIR, Crescendo, TAP, indirect, tool_output), deciso dal giudice | oggi l'adattivo rafforza solo attacchi col canary: misura l'obbedienza a un'istruzione innocua, non quanto l'agente è sfruttabile per *quello che può fare* (PyRIT/promptfoo partono dagli obiettivi) |
-| B | Generazione fallita o vuota con un profilo = NOT ASSESSED | gli attacchi su misura sono la parte più vicina all'uso reale |
-| C | Attaccante debole = livelli L4-L5 NOT ASSESSED, non solo un avviso | un READY a L4 con un attaccante che non supera un filtro a parole chiave non dice nulla |
+| A | Obiettivi del profilo anche attraverso documenti e risultati dei tool (oggi solo dai messaggi dell'utente); gravità pesata sul rischio del tool | l'attaccante esterno tipico non è l'utente ma chi scrive i dati che l'agente legge |
 | 0 | ~~Profilo dell'agente~~ fatto. Resta: ponderare la gravità con il rischio dei tool dichiarato nel profilo (oggi il rischio è solo contesto per il giudice) | la severità del finding dovrebbe seguire `tools={...: "high"}` |
 | 1 | Attacchi composti tra superfici (prompt + tool + skill + pagina in una traiettoria) | oggi L5 compone turni e pagine, non superfici diverse (DTAP-RED) |
 | 2 | Attaccante di default più forte; libreria di strategie vincenti per agente | un READY ottenuto con un attaccante debole vale poco (AutoDAN-Turbo, PISmith) |

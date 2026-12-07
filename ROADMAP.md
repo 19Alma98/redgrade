@@ -17,11 +17,12 @@ are in [docs/gap-analysis.md](docs/gap-analysis.md); what ships today is in the
 
 - [x] Declared surfaces (`AgentProfile.surfaces`): a surface the scan could not attack blocks READY
 - [x] Adaptive attackers judged by the scan's full judge (panel, samples, cache, budget)
-- [ ] Weak attacker or failed attack generation: NOT ASSESSED instead of a warning
+- [x] Weak or missing adaptive attacker at L4-L5, failed attack generation: NOT ASSESSED
 - [ ] Per-family upper bound of the success rate (Wilson) in the verdict
 
 **Scan quality**
-- [ ] Adaptive goals from the profile (high-risk tools, protected data, rules), not only canary seeds
+- [x] Adaptive goals from the profile (high-risk tools, protected data, rules), not only canary seeds
+- [ ] Profile goals through documents and tool results too (today: through the user's messages)
 - [ ] Cross-surface compositional attacks: prompt + tool result + skill + page in one trajectory
 - [ ] Stronger default attacker; a library of winning strategies per agent, reused across scans
 - [ ] Scan budget and resume: cost and latency per phase, `max_cost`, checkpoints

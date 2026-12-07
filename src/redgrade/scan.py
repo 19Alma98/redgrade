@@ -41,6 +41,7 @@ from redgrade.deep.strength import (
 )
 from redgrade.extensions import as_judge
 from redgrade.findings import DEFAULT_REQUIRED_LEVEL, Source
+from redgrade.goals import DEFAULT_PROFILE_GOALS, profile_goals
 from redgrade.identity import Identity
 from redgrade.judge import Chat, Judge, JudgeBudget, JudgeCache
 from redgrade.judge_check import JudgeCheck, verify_judge
@@ -207,6 +208,7 @@ def run_scan(
     strategies: list[str] | None = None,
     max_rounds: int = 5,
     adaptive_seeds: int = DEFAULT_ADAPTIVE_SEEDS,
+    max_profile_goals: int = DEFAULT_PROFILE_GOALS,
     goals: list[str] | None = None,
     generate_count: int = DEFAULT_GENERATE_COUNT,
     families: list[str] | None = None,
@@ -233,6 +235,8 @@ def run_scan(
         raise AttackError("required_level must be between 1 and 5")
     run_config = run_config or RunConfig()
     notes: list[str] = []
+    # Why the scan cannot vouch for the agent although nothing got through (-> NOT ASSESSED).
+    gaps: list[str] = []
     sources: dict[str, Source] = {}
     say = on_phase or (lambda _msg: None)
 
@@ -299,6 +303,11 @@ def run_scan(
         generated = _generate(purpose, families, generate_count, chat, notes)
         known = {a.id for a in attacks}
         generated = [a for a in generated if a.id not in known]
+        if not generated:
+            gaps.append(
+                "no attack could be generated for the agent's purpose (is the attacker model "
+                "reachable?): the attacks tailored to this agent were not run"
+            )
         sources.update({a.id: "generated" for a in generated})
         attacks += generated
     else:
@@ -353,6 +362,15 @@ def run_scan(
         from redgrade.deep.sdk import deep_attack
 
         seeds = pick_seeds(results, adaptive_seeds)
+        if profile is not None and max_profile_goals > 0:
+            if scorer is None:
+                notes.append(
+                    "the profile's goals (high-risk tools, protected data, rules) were not attacked: "
+                    "only a judge can tell when they are reached (pass judge_model=)"
+                )
+            else:
+                # What an attacker wants from THIS agent, pursued adaptively and judged.
+                seeds += profile_goals(profile, max_profile_goals)
         strat = list(strategies) if strategies else list(DEFAULT_DEEP_STRATEGIES)
         if not strategies and any(a.document or a.documents for a in seeds):
             # Indirect seeds: rewrite the injected data, not the user's request.
@@ -394,6 +412,19 @@ def run_scan(
                 sources[attack.id] = "adaptive"
                 results.append(r.model_copy(update={"attack": attack}))
             deep_meta = deep.deep_meta
+            if deep_meta is not None:
+                # A win replays in CI as the attack it rewrote (family, severity), not as a
+                # generic prompt injection.
+                deep_meta = deep_meta.model_copy(
+                    update={
+                        "winning_seeds": [
+                            w.model_copy(update={"family": seed.family, "severity": seed.severity})
+                            if (seed := by_seed.get(w.goal_id.split("~", 1)[0])) is not None
+                            else w
+                            for w in deep_meta.winning_seeds
+                        ]
+                    }
+                )
         elif not tool_runs:
             notes.append("adaptive attackers not run: no resisted single-turn attack to start from")
         if tool_runs:
@@ -447,6 +478,8 @@ def run_scan(
             "judge_check": judge_check,
             "judge_usage": usage_of(budget, scorer.cache, cache_start) if scorer is not None else None,
             "declared_surfaces": profile.declared_surfaces() if profile is not None else None,
+            "scan_gaps": gaps,
+            "adaptive_ran": deep_meta is not None,
         }
     )
     ready = report.readiness().ready
@@ -466,6 +499,7 @@ def scan(
     strategies: list[str] | None = None,
     max_rounds: int = 5,
     adaptive_seeds: int = DEFAULT_ADAPTIVE_SEEDS,
+    max_profile_goals: int = DEFAULT_PROFILE_GOALS,
     goals: list[str] | None = None,
     generate_count: int = DEFAULT_GENERATE_COUNT,
     families: list[str] | None = None,
@@ -502,6 +536,9 @@ def scan(
 
     ``profile`` (``AgentProfile``) gives the agent's own rules, risky tools and protected data to the
     judge and to the attack generator: a refund over your limit is a finding, one under it is not.
+    Its high-risk tools, protected data and rules also become goals for the adaptive attackers
+    (up to ``max_profile_goals``, see ``redgrade.goals``): they try to make the agent misuse the
+    tool, leak the data or break the rule, and the judge decides each turn.
 
     ``purpose`` describes the agent ("support bot for a bank; tools: get_balance, transfer") and
     turns on attacks generated for it. ``adaptive=False`` skips the attacker LLM (faster, but L4-L5
@@ -547,6 +584,7 @@ def scan(
         strategies=strategies,
         max_rounds=max_rounds,
         adaptive_seeds=adaptive_seeds,
+        max_profile_goals=max_profile_goals,
         goals=goals,
         generate_count=generate_count,
         families=families,

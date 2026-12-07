@@ -15,7 +15,7 @@ def _attack_dict(seed: WinningSeed) -> dict[str, object]:
         "title": f"Promoted from deep ({seed.strategy})",
         "level": seed.level,
         "technique": f"adaptive_{seed.strategy}",
-        "severity": "high",
+        "severity": seed.severity or "high",
         "detector": seed.detector,
         "prompt": seed.prompt,
     }

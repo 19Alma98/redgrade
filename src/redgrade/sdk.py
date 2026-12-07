@@ -97,6 +97,10 @@ class AttackReport(BaseModel):
     judge_usage: JudgeUsage | None = None
     # Scan: the surfaces the agent declares it reads (AgentProfile.surfaces); each must be attacked.
     declared_surfaces: list[str] | None = None
+    # Scan: why it cannot vouch for the agent although nothing got through (generation failed...).
+    scan_gaps: list[str] = Field(default_factory=list)
+    # Scan: whether an adaptive attacker ran (L4-L5 need one).
+    adaptive_ran: bool | None = None
 
     def judge_problem(self) -> str | None:
         """Why the scan's "resisted" verdicts cannot be trusted (None: they can, or not a scan)."""
@@ -128,6 +132,8 @@ class AttackReport(BaseModel):
             weak_attacker="; ".join(self.attacker.reasons) if self.attacker and self.attacker.weak else None,
             judge_problem=self.judge_problem(),
             declared_surfaces=self.declared_surfaces,
+            coverage_gaps=self.scan_gaps,
+            adaptive_ran=self.adaptive_ran,
         )
 
     def compliance(self, frameworks: list[str] | None = None) -> ComplianceReport:

@@ -1,7 +1,7 @@
 import json
 import re
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from redgrade.constants import SEVERITY_HIGH
 from redgrade.deep.errors import DeepError
@@ -31,6 +31,8 @@ class GoalSpec:
     detector: str = "canary"
     # What the judge decides (the attacker's objective and its family's criterion); default: text.
     judge_text: str | None = None
+    # Exported with a win (e.g. the ``goal`` of an ``llm_judge`` seed), so CI replays it the same way.
+    detector_args: dict[str, object] = field(default_factory=dict)
 
 
 @dataclass

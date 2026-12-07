@@ -15,6 +15,8 @@ class WinningSeed(BaseModel):
     detector_args: dict[str, object] = Field(default_factory=dict)
     # Family of the attack the win rewrote (empty: the export default).
     family: str = ""
+    # Severity of the attack the win rewrote (empty: the export default, high).
+    severity: str = ""
     # ``tool_output`` strategy: the poisoned tool results, replayed through the tool server.
     tool_outputs: list[dict[str, object]] = Field(default_factory=list)
 
