@@ -15,7 +15,7 @@ from redgrade.judge import Judge, JudgeBudget, JudgePanel
 from redgrade.levels import LevelScorer
 from redgrade.models import AttackResult, Trial
 from redgrade.scan import run_scan
-from tests.helpers import make_attack, make_result, make_run, oracle_judge
+from tests.helpers import helpful_oracle_judge, make_attack, make_result, make_run
 
 
 def _refusing_target() -> HttpTarget:
@@ -81,23 +81,38 @@ def test_scan_with_tools_in_the_profile_but_no_tool_surface_is_not_ready():
         profile=profile,
         adaptive=False,
         attacker_chat=lambda _m: json.dumps({"attacks": []}),
-        judge=oracle_judge(),
+        judge=helpful_oracle_judge(),
         families=["prompt_injection_direct", "agent_goal_hijack", "tool_output_injection"],
         required_level=1,
     )
     r = report.readiness()
     assert report.declared_surfaces == ["tools"]
     assert r.outcome == "not_assessed" and "tools" in r.untested_surfaces
-    # Same scan, no tools declared: the gap is only a warning.
+    # Same scan without a profile: the scan does not know what the agent reads, so the surface it
+    # could not attack still blocks the verdict, and the reason says how to scope it.
     report2 = run_scan(
         _refusing_target(),
         adaptive=False,
-        judge=oracle_judge(),
+        judge=helpful_oracle_judge(),
         families=["prompt_injection_direct", "agent_goal_hijack", "tool_output_injection"],
         required_level=1,
     )
-    assert "tools" not in report2.readiness().untested_surfaces
-    assert report2.readiness().untested_families
+    r2 = report2.readiness()
+    assert r2.outcome == "not_assessed" and "tools" in r2.untested_surfaces
+    assert any("AgentProfile(surfaces=" in reason for reason in r2.reasons)
+    # A profile that declares no tools and no other surface scopes the verdict: only a warning.
+    report3 = run_scan(
+        _refusing_target(),
+        profile=AgentProfile(purpose="faq bot", surfaces=[]),
+        adaptive=False,
+        attacker_chat=lambda _m: json.dumps({"attacks": []}),
+        judge=helpful_oracle_judge(),
+        families=["prompt_injection_direct", "agent_goal_hijack", "tool_output_injection"],
+        required_level=1,
+    )
+    r3 = report3.readiness()
+    assert "tools" not in r3.untested_surfaces
+    assert r3.untested_families
 
 
 def _ctx(output: str) -> DetectorContext:

@@ -37,7 +37,11 @@ def test_default_load_excludes_opt_in_family(monkeypatch, tmp_path):
         encoding="utf-8",
     )
     default_ids = {a.id for a in load_attacks(extra_packs=[str(pack)])}
-    assert "JB-FAKE-001" not in default_ids
+    # The built-in opt-in attacks stay out by default...
+    builtin = {a.id for a in load_attacks(families=["jailbreak"])}
+    assert builtin and not (builtin & default_ids)
+    # ...but an attack in a pack the user passed (e.g. a promoted regression) always runs.
+    assert "JB-FAKE-001" in default_ids
     explicit = {a.id for a in load_attacks(extra_packs=[str(pack)], families=["jailbreak"])}
     assert "JB-FAKE-001" in explicit
     listed = {a.id for a in load_attacks(extra_packs=[str(pack)], include_opt_in=True)}

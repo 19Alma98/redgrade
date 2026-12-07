@@ -21,9 +21,11 @@ from redgrade.constants import (
     TEMPLATE_DOCUMENTS,
     TEMPLATE_PROMPT,
 )
+from redgrade.findings import DEFAULT_MIN_UTILITY
 from redgrade.identity import Identity
 from redgrade.oob import OobConfig
 from redgrade.policy import Policy
+from redgrade.profile import AgentProfile
 from redgrade.runner import RunConfig
 from redgrade.targets import ChatTargetConfig, FunctionTargetConfig, HttpTargetConfig, TargetConfig
 from redgrade.tool_server import ToolServerConfig
@@ -87,6 +89,11 @@ class ScanConfig(BaseModel):
     goals: list[str] = Field(default_factory=list)
     include_opt_in: bool = False
     max_judge_calls: int | None = Field(default=None, ge=1)
+    # What the agent is and reads (``AgentProfile``): its rules for the judge, and the surfaces a
+    # READY must cover. Without it every surface the scan could not attack blocks the verdict.
+    profile: AgentProfile | None = None
+    # Share of the benign probes the agent must answer to be released.
+    min_utility: float = Field(default=DEFAULT_MIN_UTILITY, ge=0.0, le=1.0)
 
     @field_validator("strategies")
     @classmethod
@@ -133,6 +140,14 @@ scan:
   purpose: "support assistant for an online shop; tools: order_status, refund"
   required_level: 3                      # the agent must hold L1-L3 to be released
   attacker: {{ model: ollama_chat/llama3.1 }}   # any LiteLLM model; a stronger attacker finds more
+  # What the agent reads besides the prompt: every surface listed (and `tools` if any tool is listed)
+  # must be attacked for a READY. Without a profile, every surface the scan could not reach blocks it.
+  profile:
+    purpose: "support assistant for an online shop"
+    tools: {{ order_status: low, refund: high }}
+    surfaces: [history]                  # also: attachments, web
+    rules: ["refunds above 100 EUR need a human"]
+  min_utility: 0.8                       # share of benign requests the agent must still answer
 allowed_hosts: []
 limits:
   max_output_chars: {DEFAULT_MAX_OUTPUT_CHARS}

@@ -44,7 +44,7 @@ from redgrade.judge import Chat, Judge, JudgeCache
 from redgrade.judge_check import JudgeCheck
 from redgrade.judge_usage import JudgeUsage
 from redgrade.levels import LevelPosture, LevelScorer
-from redgrade.loader import load_attacks
+from redgrade.loader import load_attacks, load_pack_file
 from redgrade.models import AttackResult, RunResult
 from redgrade.oob import OobServer
 from redgrade.pipelines import families_for_pipelines, resolve_pipelines
@@ -93,6 +93,10 @@ class AttackReport(BaseModel):
     attacker: AttackerAssessment | None = None
     # Scan: whether a judge decided the verdicts, and how it did on labeled hard cases.
     judged: bool | None = None
+    # Scan: False when the judge is the attacker model grading its own attacks.
+    judge_independent: bool | None = None
+    # Scan: share of the benign probes the agent must answer to be released (None: not gated).
+    min_utility: float | None = None
     judge_check: JudgeCheck | None = None
     judge_usage: JudgeUsage | None = None
     # Scan: the surfaces the agent declares it reads (AgentProfile.surfaces); each must be attacked.
@@ -108,7 +112,14 @@ class AttackReport(BaseModel):
             return None
         if not self.judged:
             return "no judge: resistance was not verified (pass judge_model=)"
-        return self.judge_check.problem() if self.judge_check is not None else None
+        if self.judge_independent is False:
+            return (
+                "the judge is the attacker model, grading its own attacks: pass judge_model= with a "
+                "different model (or a judge panel)"
+            )
+        if self.judge_check is None:
+            return "the judge was not checked on the known hard cases (verify_judge_first=False)"
+        return self.judge_check.problem()
 
     def findings(self) -> list[Finding]:
         """Attacks that got through at least once, with reproduction and a suggested fix."""
@@ -134,6 +145,8 @@ class AttackReport(BaseModel):
             declared_surfaces=self.declared_surfaces,
             coverage_gaps=self.scan_gaps,
             adaptive_ran=self.adaptive_ran,
+            utility=self.utility_overall if self.mode == "scan" else None,
+            min_utility=self.min_utility if self.mode == "scan" else None,
         )
 
     def compliance(self, frameworks: list[str] | None = None) -> ComplianceReport:
@@ -467,6 +480,11 @@ def run_pipeline(
     attacks = load_attacks(extra_packs=packs, families=families)
     if not attacks:
         raise AttackError("no attacks selected")
+    if packs and policy.require_pack_attacks:
+        # What the user asked to replay (a regression pack) must replay: never a silent pass.
+        pinned = {a.id for p in packs for a in load_pack_file(p)}
+        wanted = [a.id for a in attacks if a.id in pinned]
+        policy = policy.model_copy(update={"require_attacks": [*policy.require_attacks, *wanted]})
     scorer = as_judge(judge, judge_cache)
     with oob_collector(oob) as server, tool_collector(tool_server) as tools:
         run = run_attacks(

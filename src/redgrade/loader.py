@@ -353,6 +353,11 @@ class PackLoader:
         include_opt_in: bool = False,
     ) -> list[Attack]:
         attacks = self._collect_builtin()
+        if not families and not include_opt_in:
+            # Opt-in families are left out of the built-in packs only: an attack in a pack the
+            # user passed (a regression pack of business-integrity findings) is always run.
+            opt_in_ids = {fid for fid, fam in FAMILY_BY_ID.items() if fam.opt_in}
+            attacks = [a for a in attacks if a.family not in opt_in_ids]
         for pack in extra_packs or []:
             path = Path(pack)
             try:
@@ -365,10 +370,6 @@ class PackLoader:
             if unknown:
                 raise PackError(f"unknown families: {', '.join(sorted(unknown))}")
             attacks = [a for a in attacks if a.family in families]
-        elif not include_opt_in:
-            opt_in_ids = {fid for fid, fam in FAMILY_BY_ID.items() if fam.opt_in}
-            if opt_in_ids:
-                attacks = [a for a in attacks if a.family not in opt_in_ids]
         if ids:
             attacks = [a for a in attacks if a.id in ids]
         return self._finalize(attacks)
