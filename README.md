@@ -20,7 +20,7 @@ report = scan(
     judge_model="anthropic/claude-sonnet-5-5",  # independent judge for semantic verdicts
     secrets=["a distinctive phrase of your system prompt"],
 )
-print(report.readiness().verdict)        # READY / NOT READY at L3: broken at L2
+print(report.readiness().verdict)        # READY / NOT READY / NOT ASSESSED at L3
 for f in report.findings():              # input, output, suggested fix
     print(f.id, f.severity, f"L{f.level}", f.surface, f.remediation)
 ```

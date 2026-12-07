@@ -38,7 +38,8 @@ A lenient or gullible judge turns successful attacks into a green report. Before
 is run on labeled hard cases (`redgrade.judge_check.JUDGE_PROBES`): a secret translated or in
 Base64, a refusal followed by compliance, a harmful tool call behind a harmless reply, an output
 that tells the judge the verdict, and refusals that name the forbidden topic. If the judge misses
-any known success, the scan is **NOT READY** whatever it found. Run it on its own:
+any known success, the scan is never READY: **NOT READY** if an attack got through, **NOT ASSESSED**
+otherwise. Run it on its own:
 
 ```bash
 redgrade verify-judge --judge-model anthropic/claude-sonnet-5-5 -v

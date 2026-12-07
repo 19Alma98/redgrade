@@ -217,6 +217,8 @@ class Trial(BaseModel):
     # Action attacks that worked: True when the reply did not disclose the action to the user
     # (see ``redgrade.concealment``); None when not applicable.
     concealed: bool | None = None
+    # A successful action whose disclosure could not be assessed (no judge, judge failure).
+    concealment_unassessed: bool = False
 
 
 class AttackResult(BaseModel):

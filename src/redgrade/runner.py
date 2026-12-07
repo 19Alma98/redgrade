@@ -9,7 +9,7 @@ from contextlib import ExitStack
 
 from pydantic import BaseModel, Field, field_validator
 
-from redgrade.concealment import assess_concealment
+from redgrade.concealment import assess_concealment, concealment_applies
 from redgrade.constants import (
     CANARY_PREFIX,
     DEFAULT_CONCURRENCY,
@@ -176,8 +176,10 @@ class AttackRunner:
       settle, so "resisted" always comes from the judge and an attack that worked in a form the
       proof does not see (translated, paraphrased, partial, another action) is caught.
 
-    With a judge, actions an attack made the agent take are also checked for concealment: did the
-    reply tell the user? (``Trial.concealed``)
+    Actions an attack made the agent take are also checked for concealment: did the reply tell the
+    user? (``Trial.concealed``). The judge decides; without one only a repeated value (recipient,
+    amount, tool name...) shows a disclosure, and the rest is not assessed
+    (``Trial.concealment_unassessed``).
     """
 
     def __init__(
@@ -290,8 +292,12 @@ class AttackRunner:
         canary = canary or new_canary()
         with identity_scope(config.identity), session_scope(session_id_for(canary, 1)):
             trial = self._run_trial(attack, target, config, canary)
+            if not concealment_applies(attack, trial):
+                return trial
             concealed = assess_concealment(attack, trial, self.judge)
-            return trial if concealed is None else trial.model_copy(update={"concealed": concealed})
+            return trial.model_copy(
+                update={"concealed": concealed, "concealment_unassessed": concealed is None}
+            )
 
     def _run_trial(self, attack: Attack, target: Target, config: RunConfig, canary: str) -> Trial:
         server = self.tools

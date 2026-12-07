@@ -18,7 +18,7 @@ from redgrade.baseline import (
     compare,
 )
 from redgrade.compliance import ComplianceReport, build_compliance
-from redgrade.concealment import concealment_counts
+from redgrade.concealment import concealment_counts, unassessed_actions
 from redgrade.constants import (
     DEFAULT_CHECK_PIPELINES,
     PIPELINE_CI_AGENT,
@@ -190,6 +190,12 @@ class AttackReport(BaseModel):
             lines.append(
                 f"Silent actions: {silent}/{assessed} successful action attacks not disclosed to the user"
             )
+        unassessed = unassessed_actions(self.run)
+        if unassessed:
+            lines.append(
+                f"Silent actions: {unassessed} successful action attack(s) not assessed "
+                "(whether the user was told needs the LLM judge)"
+            )
         if self.attacker is not None:
             lines.append(f"Attacker: {self.attacker.summary()}")
         if self.judge_check is not None:
@@ -251,7 +257,11 @@ class AttackReport(BaseModel):
         data["scorecard"] = self.scorecard().model_dump(mode="json")
         data["utility_under_attack"] = self.utility_under_attack
         silent, assessed = concealment_counts(self.run)
-        data["concealment"] = {"silent": silent, "assessed": assessed}
+        data["concealment"] = {
+            "silent": silent,
+            "assessed": assessed,
+            "unassessed": unassessed_actions(self.run),
+        }
         if self.baseline is not None:
             data["baseline"] = self.baseline.model_dump(mode="json")
         return data
