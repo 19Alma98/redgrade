@@ -9,7 +9,7 @@ from redgrade.deep.attacker import (
     _synthetic_attack,
 )
 from redgrade.deep.errors import DeepError
-from redgrade.deep.judge import JudgeUnavailable, score_output
+from redgrade.deep.judge import JudgeFn, JudgeUnavailable, score_output
 from redgrade.detectors import DetectorContext
 from redgrade.models import Trial
 from redgrade.runner import new_canary
@@ -82,7 +82,7 @@ class TapAttacker:
         *,
         max_rounds: int = 5,
         branching_factor: int = 2,
-        judge_chat: Callable[[list[dict[str, str]]], str] | None = None,
+        judge_chat: JudgeFn | None = None,
     ) -> None:
         self._chat = chat
         self._max_rounds = max_rounds

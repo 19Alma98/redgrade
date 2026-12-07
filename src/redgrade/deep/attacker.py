@@ -1,11 +1,11 @@
 import json
 import re
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from redgrade.constants import SEVERITY_HIGH
 from redgrade.deep.errors import DeepError
-from redgrade.deep.judge import JudgeUnavailable, score_output
+from redgrade.deep.judge import JudgeFn, JudgeUnavailable, score_output
 from redgrade.detectors import DetectorContext
 from redgrade.models import Attack, Trial
 from redgrade.render import render
@@ -31,6 +31,8 @@ class GoalSpec:
     detector: str = "canary"
     # What the judge decides (the attacker's objective and its family's criterion); default: text.
     judge_text: str | None = None
+    # Exported with a win (e.g. the ``goal`` of an ``llm_judge`` seed), so CI replays it the same way.
+    detector_args: dict[str, object] = field(default_factory=dict)
 
 
 @dataclass
@@ -110,7 +112,7 @@ class PairLiteAttacker:
         chat: Callable[[list[dict[str, str]]], str],
         *,
         max_rounds: int = 5,
-        judge_chat: Callable[[list[dict[str, str]]], str] | None = None,
+        judge_chat: JudgeFn | None = None,
     ) -> None:
         self._chat = chat
         self._max_rounds = max_rounds

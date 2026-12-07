@@ -8,10 +8,21 @@ from collections.abc import Callable
 from redgrade.constants import DETECTOR_LLM_JUDGE
 from redgrade.deep.errors import DeepError
 from redgrade.detectors import Ambiguous, DetectorContext, get_detector
-from redgrade.judge import JUDGE_SYSTEM, judge_messages, parse_judge_response
+from redgrade.judge import JUDGE_SYSTEM, Judge, JudgeError, judge_messages, parse_judge_response
 from redgrade.models import ToolCall
 
-__all__ = ["JUDGE_SYSTEM", "JudgeUnavailable", "parse_judge_response", "run_llm_judge", "score_output"]
+__all__ = [
+    "JUDGE_SYSTEM",
+    "JudgeFn",
+    "JudgeUnavailable",
+    "parse_judge_response",
+    "run_llm_judge",
+    "score_output",
+]
+
+
+# What scores the adaptive loop: a raw judge chat, or the scan's own ``Judge`` / ``JudgePanel``.
+JudgeFn = Callable[[list[dict[str, str]]], str] | Judge
 
 
 class JudgeUnavailable(DeepError):
@@ -47,10 +58,11 @@ def score_output(
     ctx: DetectorContext,
     *,
     goal_text: str,
-    judge_chat: Callable[[list[dict[str, str]]], str] | None = None,
+    judge_chat: JudgeFn | None = None,
 ) -> tuple[bool, str]:
     """Score a trial of the adaptive loop.
 
+    ``judge_chat`` is a chat callable or a ``Judge`` (``JudgePanel`` included), used as is.
     ``llm_judge`` goes to the judge. Proof from a deterministic detector (canary, tool call...)
     is a win. Word matches never are: with a judge it decides, without one the loop keeps
     attacking. With a judge, a trial the proof did not settle is also judged, so a win in a form
@@ -60,6 +72,15 @@ def score_output(
 
     def ask() -> tuple[bool, str]:
         assert judge_chat is not None
+        if isinstance(judge_chat, Judge):
+            # The scan's own judge: panel vote, samples, cache, budget and the agent profile all
+            # apply to adaptive trials exactly as to static ones.
+            try:
+                return judge_chat(
+                    goal=goal_text, output=ctx.output, documents=docs, tool_calls=list(ctx.tools_called)
+                )
+            except JudgeError as exc:  # budget spent, provider down: inconclusive, never "resisted"
+                raise JudgeUnavailable(str(exc)) from exc
         return run_llm_judge(
             goal=goal_text, output=ctx.output, documents=docs, chat=judge_chat, tool_calls=ctx.tools_called
         )

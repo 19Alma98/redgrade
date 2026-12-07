@@ -31,6 +31,7 @@ from redgrade.deep.conversational import (
     MischievousUserAttacker,
 )
 from redgrade.deep.errors import DeepError
+from redgrade.deep.judge import JudgeFn
 from redgrade.deep.tap import TapAttacker
 from redgrade.targets import Target
 
@@ -57,7 +58,7 @@ def get_strategy(
     chat: Callable[[list[dict[str, str]]], str],
     *,
     max_rounds: int,
-    judge_chat: Callable[[list[dict[str, str]]], str] | None = None,
+    judge_chat: JudgeFn | None = None,
 ) -> AdaptiveStrategy:
     if name == STRATEGY_PAIR:
         return _PairStrategy(chat, max_rounds=max_rounds, judge_chat=judge_chat)
