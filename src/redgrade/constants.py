@@ -151,6 +151,11 @@ SKIP_NO_TOOL_SERVER: Final = (
     "no tool server (pass tool_server= to the SDK, or set `tool_server:` in redgrade.yaml, and point "
     "the agent's tool backends or MCP client at it)"
 )
+SKIP_NO_TOOL_CATALOG: Final = (
+    "the target takes no tool catalog from the client ({{tools}} in an HTTP body, client_tools=True "
+    "on a chat target): these attacks poison tool descriptions the client sends; an agent with its "
+    "own tools is attacked through the tool server instead"
+)
 SKIP_NO_TOOL_TASK: Final = (
     "no tool with a `task` in tool_server.tools: a tool-output attack needs a user request that makes "
     "the agent call the poisoned tool"

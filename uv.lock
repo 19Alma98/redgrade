@@ -1940,6 +1940,9 @@ dependencies = [
 opengrade = [
     { name = "opengrade-ai" },
 ]
+otel = [
+    { name = "opentelemetry-proto" },
+]
 
 [package.dev-dependencies]
 dev = [
@@ -1954,10 +1957,11 @@ requires-dist = [
     { name = "httpx2" },
     { name = "litellm", specifier = ">=1.109.1" },
     { name = "opengrade-ai", marker = "extra == 'opengrade'", specifier = ">=0.1" },
+    { name = "opentelemetry-proto", marker = "extra == 'otel'", specifier = ">=1.20" },
     { name = "pydantic", specifier = ">=2" },
     { name = "pyyaml", specifier = ">=6.0" },
 ]
-provides-extras = ["deep", "opengrade"]
+provides-extras = ["deep", "opengrade", "otel"]
 
 [package.metadata.requires-dev]
 dev = [

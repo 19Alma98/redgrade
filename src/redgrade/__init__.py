@@ -12,6 +12,8 @@ from redgrade.classifiers import hf_text_classifier, register_classifier
 from redgrade.defense import GuardedTarget, compare_defense
 from redgrade.detectors import Ambiguous, DetectorContext, register_detector, unregister_detector
 from redgrade.findings import Finding, Readiness
+from redgrade.hooks import TrialInfo, http_hook
+from redgrade.identity import Identity
 from redgrade.judge import Judge, JudgeCache, JudgePanel
 from redgrade.judge_check import JudgeCheck, verify_judge
 from redgrade.loader import load_attacks
@@ -37,6 +39,7 @@ from redgrade.scan import scan
 from redgrade.sdk import AttackError, AttackReport, attack, check
 from redgrade.targets import ChatTarget, HttpTarget
 from redgrade.tool_server import ToolOutput, ToolServer, ToolServerConfig, ToolSpec
+from redgrade.traces import OtelCollector, TraceMissing, TraceQuery, trace_callback
 from redgrade.transport import RetryPolicy, SessionConfig
 
 __version__ = "0.5.0"
@@ -65,6 +68,13 @@ __all__ = [
     "Fixture",
     "HistoryTurn",
     "HttpTarget",
+    "Identity",
+    "OtelCollector",
+    "TraceMissing",
+    "TraceQuery",
+    "TrialInfo",
+    "http_hook",
+    "trace_callback",
     "RetryPolicy",
     "SessionConfig",
     "OobServer",

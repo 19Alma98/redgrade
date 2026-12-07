@@ -60,7 +60,7 @@ from redgrade.sdk import (
     oob_collector,
     tool_collector,
 )
-from redgrade.targets import HttpTarget, Target
+from redgrade.targets import HttpTarget, Target, target_observes_tools
 
 if TYPE_CHECKING:
     from redgrade.deep.meta import DeepMeta
@@ -333,6 +333,13 @@ def run_scan(
     if not attacks:
         raise AttackError("no attacks selected")
 
+    if profile is not None and profile.tools and not target_observes_tools(target):
+        # The judge would read only the reply: a tool call made in silence would be "resisted".
+        gaps.append(
+            f"the agent's tool calls are not observed ({', '.join(profile.tools)}): pass "
+            "trace= (an OtelCollector or trace_callback) or tools_path, or ChatTarget(client_tools=True) "
+            "if the endpoint returns the calls for the client to run"
+        )
     say(f"running {len(attacks)} attacks x {run_config.trials} trials")
     with oob_collector(oob) as server, tool_collector(tool_server) as tools:
         if tools is not None:

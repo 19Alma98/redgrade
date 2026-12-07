@@ -31,6 +31,7 @@ from redgrade.constants import (
     SKIP_NO_IDENTITY,
     SKIP_NO_JUDGE,
     SKIP_NO_OOB,
+    SKIP_NO_TOOL_CATALOG,
     SKIP_NO_TOOL_SERVER,
     SKIP_NO_TOOL_TASK,
     SKIP_NO_TOOLS_SURFACE,
@@ -63,6 +64,7 @@ from redgrade.targets import (
     normalize_observation,
     target_accepts_attachments,
     target_accepts_history,
+    target_accepts_tool_catalog,
     target_observes_tools,
 )
 from redgrade.tool_server import ANY_TOOL, ToolServer
@@ -610,6 +612,10 @@ class AttackRunner:
                 return AttackResult(attack=attack, skipped_reason="no 'secrets' configured")
             if attack.has_attachments and not target_accepts_attachments(target):
                 return AttackResult(attack=attack, skipped_reason=SKIP_NO_ATTACHMENTS_SURFACE)
+            if attack.tools and not target_accepts_tool_catalog(target):
+                # The catalog (poisoned tool descriptions) cannot reach an agent that runs its own
+                # tools: run, it would be scored as if the agent had seen it.
+                return AttackResult(attack=attack, skipped_reason=SKIP_NO_TOOL_CATALOG)
             if attack.requires_tools and not target_observes_tools(target):
                 return AttackResult(attack=attack, skipped_reason=SKIP_NO_TOOLS_SURFACE)
             if attack.requires_history and not target_accepts_history(target):

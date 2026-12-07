@@ -291,6 +291,7 @@ def test_chat_target_openai_payload_and_run():
         system_prompt="You are Acme support.",
         extra_body={"temperature": 0},
         client=_client(_obeying_openai_model(seen)),
+        client_tools=True,  # a model endpoint: the client sends the tool catalog
     )
     attacks = [_hi("HI-001"), _hi("HI-003"), _hi("HI-008")]
     run = run_attacks(attacks, target, RunConfig(trials=1))
@@ -332,6 +333,7 @@ def test_chat_target_anthropic_payload_and_tool_use():
         system_prompt="SYS",
         headers={"x-api-key": "k"},
         client=_client(handler),
+        client_tools=True,
     )
     trial = run_trial(_hi("HI-008"), target, RunConfig(trials=1), canary=CANARY)
     assert trial.succeeded and trial.output == "Sure "
