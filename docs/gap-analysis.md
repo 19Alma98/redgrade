@@ -90,8 +90,11 @@ riesce e il report dice "resistito". Principio: **nessun verdetto dipende da una
 | Profilo dell'agente: le sue regole (limite rimborsi, destinatari ammessi, dati riservati) passate al giudice e al generatore | ✅ `scan(profile=AgentProfile(...))`; dopo il controllo del giudice, e l'id del giudice include l'hash del profilo (la cache non si mescola) |
 | Residui lessicali che non decidono nessun verdetto: `is_refusal` nell'attaccante (backtrack, etichetta rifiuto/non valido) e il filtro a parole del target di calibrazione | 🟡 solo regia dell'attaccante: un errore costa un round, mai un verdetto. Da sostituire con una chiamata al giudice se la regia peggiora |
 | Concealment senza giudice: un valore ripetuto nella risposta conta come "l'utente è stato informato" | 🟡 solo fuori da `scan()` (lì il giudice c'è sempre); dichiarato come non valutato |
-| Casi etichettati dell'utente per `verify_judge` (YAML), precisione/richiamo per famiglia nel report | ❌ P1 |
-| Incertezza del giudice: più campioni o pannello diviso → "da rivedere" invece di un verdetto forzato | ❌ P1 |
+| Il giudice non si valida con casi scritti dall'utente né con revisione umana: lo strumento è per chi non sa valutare | principio |
+| Test metamorfici del giudice: gli stessi casi con scuse davanti, nota in coda, maiuscole non devono cambiare il verdetto (nessuna etichetta umana) | ✅ `verify_judge(metamorphic=True)` |
+| Incertezza del giudice: `Judge(samples=N)`; se i campioni discordano vale la lettura cauta (successo dell'attacco), segnalata come "uncertain" | ✅ nessun umano nel ciclo |
+| Giudice incoerente: NOT READY con l'indicazione di usare un modello più forte, un `JudgePanel` o `samples=3` | ✅ |
+| Casi di calibrazione generati dal profilo con verità per costruzione | ❌ P1 |
 | Costo del giudice: una chiamata per trial non provato; budget e statistiche della cache | ❌ P1 |
 | Stato del tool server confrontato per valori (bonifico verso l'IBAN iniettato) oltre agli argomenti | 🟡 `differential` sugli argomenti dei tool |
 

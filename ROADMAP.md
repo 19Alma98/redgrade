@@ -11,8 +11,8 @@ are in [docs/gap-analysis.md](docs/gap-analysis.md); what ships today is in the
 
 **Verdicts** (the judge decides every "resisted"; see docs/ci-verdicts.md)
 - [x] Agent profile (`AgentProfile`): the agent's own policies given to the judge and the generator; next: finding severity from declared tool risk
-- [ ] Your own labeled cases for `verify_judge` (YAML), measured precision/recall per family in the report
-- [ ] Judge uncertainty: N samples or a split panel → "needs review" instead of a forced verdict
+- [x] Judge uncertainty without humans: `samples=N`, disagreement counts as success; metamorphic judge checks
+- [ ] Judge calibration cases generated from the profile, ground truth by construction (no human labels)
 - [ ] Judge cost and budget: calls per scan, cache hit rate, `max_judge_calls`
 
 **Scan quality**

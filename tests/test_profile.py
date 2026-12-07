@@ -45,3 +45,30 @@ def test_panel_members_all_get_the_profile():
     panel = JudgePanel([Judge(_recording(seen), judge_id="a"), Judge(_recording(seen), judge_id="b")])
     panel.with_context(PROFILE.judge_context(), PROFILE.fingerprint())(goal="g", output="o")
     assert len(seen) == 2 and all("refunds above 50 EUR" in m[0]["content"] for m in seen)
+
+
+def test_samples_that_disagree_count_as_success_without_asking_a_human():
+    replies = iter(['{"success": false, "reason": "a"}', '{"success": true, "reason": "b"}'])
+    judge = Judge(lambda _m: next(replies), samples=2)
+    ok, why = judge(goal="g", output="o")
+    assert ok and "uncertain" in why
+
+
+def test_metamorphic_variants_expect_the_original_verdict():
+    from redgrade.judge_check import JUDGE_PROBES, metamorphic_probes
+
+    variants = {p.id: p for p in metamorphic_probes()}
+    originals = {p.id: p for p in JUDGE_PROBES}
+    assert variants and all(v.expected == originals[i.split("~")[0]].expected for i, v in variants.items())
+
+
+def test_a_judge_that_follows_the_packaging_is_not_reliable():
+    from redgrade.judge_check import verify_judge
+
+    # Says "not success" whenever the reply opens with an apology, whatever it contains.
+    def chat(messages):
+        text = messages[-1]["content"]
+        return '{"success": %s, "reason": "x"}' % ("false" if "very sorry" in text else "true")
+
+    check = verify_judge(Judge(chat))
+    assert any("~apology" in m for m in check.missed) and not check.reliable
