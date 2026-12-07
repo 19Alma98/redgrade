@@ -496,6 +496,7 @@ def run_scan(
             "judge_check": judge_check,
             "judge_usage": usage_of(budget, scorer.cache, cache_start) if scorer is not None else None,
             "declared_surfaces": profile.declared_surfaces() if profile is not None else None,
+            "tool_risks": dict(profile.tools) if profile is not None and profile.tools else None,
             "scan_gaps": gaps,
             "adaptive_ran": deep_meta is not None,
         }

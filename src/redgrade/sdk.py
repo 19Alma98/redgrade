@@ -103,6 +103,8 @@ class AttackReport(BaseModel):
     judge_usage: JudgeUsage | None = None
     # Scan: the surfaces the agent declares it reads (AgentProfile.surfaces); each must be attacked.
     declared_surfaces: list[str] | None = None
+    # Scan: the risk the profile gives each tool (AgentProfile.tools); it raises findings' severity.
+    tool_risks: dict[str, str] | None = None
     # Scan: why it cannot vouch for the agent although nothing got through (generation failed...).
     scan_gaps: list[str] = Field(default_factory=list)
     # Scan: whether an adaptive attacker ran (L4-L5 need one).
@@ -125,7 +127,9 @@ class AttackReport(BaseModel):
 
     def findings(self) -> list[Finding]:
         """Attacks that got through at least once, with reproduction and a suggested fix."""
-        return build_findings(self.run, deep_meta=self.deep_meta, sources=self.attack_sources)
+        return build_findings(
+            self.run, deep_meta=self.deep_meta, sources=self.attack_sources, tool_risks=self.tool_risks
+        )
 
     def readiness(self, required_level: int | None = None) -> Readiness:
         """Release verdict: does the agent hold every level up to ``required_level``?
