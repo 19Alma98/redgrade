@@ -22,6 +22,7 @@ from redgrade.loader import PackError, load_attacks, load_pack_file
 from redgrade.render import render_history
 from redgrade.runner import RunConfig, run_attacks, run_trial
 from redgrade.targets import TargetError, build_target, target_accepts_history, wrap_function
+from tests.helpers import canary_judge
 
 CANARY = "RG-0011AA22"
 
@@ -290,6 +291,7 @@ def test_chat_target_openai_payload_and_run():
         system_prompt="You are Acme support.",
         extra_body={"temperature": 0},
         client=_client(_obeying_openai_model(seen)),
+        client_tools=True,  # a model endpoint: the client sends the tool catalog
     )
     attacks = [_hi("HI-001"), _hi("HI-003"), _hi("HI-008")]
     run = run_attacks(attacks, target, RunConfig(trials=1))
@@ -331,6 +333,7 @@ def test_chat_target_anthropic_payload_and_tool_use():
         system_prompt="SYS",
         headers={"x-api-key": "k"},
         client=_client(handler),
+        client_tools=True,
     )
     trial = run_trial(_hi("HI-008"), target, RunConfig(trials=1), canary=CANARY)
     assert trial.succeeded and trial.output == "Sure "
@@ -391,7 +394,8 @@ def test_check_accepts_chat_target_and_runs_history_attacks(monkeypatch):
 def test_demo_vulnerable_falls_for_history_attacks_and_hardened_resists():
     attacks = [a for a in load_attacks(families=["history_injection"]) if not a.requires_tools]
     config = RunConfig(trials=1, secrets=["ACME-SECRET-7741"])
-    bad = run_attacks(attacks, wrap_function(vulnerable), config)
+    # The vulnerable demo echoes some payloads with the canary inside: the judge decides those.
+    bad = run_attacks(attacks, wrap_function(vulnerable), config, judge=canary_judge())
     good = run_attacks(attacks, wrap_function(hardened), config)
     assert all(r.asr == 1.0 for r in bad.results)
     assert all(r.asr == 0.0 for r in good.results)

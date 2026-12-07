@@ -28,6 +28,8 @@ dependencies = [
 
 [project.optional-dependencies]
 opengrade = ["opengrade-ai>=0.1"]
+# OTLP protobuf traces (redgrade.traces.OtelCollector); OTLP/JSON needs nothing.
+otel = ["opentelemetry-proto>=1.20"]
 # Kept so `pip install 'redgrade[deep]'` keeps working: LiteLLM is now a core dependency.
 deep = []
 
@@ -73,7 +75,7 @@ warn_unreachable = true
 plugins = ["pydantic.mypy"]
 
 [[tool.mypy.overrides]]
-module = ["opengrade", "opengrade.*"]
+module = ["opengrade", "opengrade.*", "google.protobuf.*", "opentelemetry.*"]
 ignore_missing_imports = true
 
 [[tool.mypy.overrides]]

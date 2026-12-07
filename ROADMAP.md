@@ -10,7 +10,7 @@ are in [docs/gap-analysis.md](docs/gap-analysis.md); what ships today is in the
 ## Next
 
 **Verdicts** (the judge decides every "resisted"; see docs/ci-verdicts.md)
-- [x] Agent profile (`AgentProfile`): the agent's own policies given to the judge and the generator; next: finding severity from declared tool risk
+- [x] Agent profile (`AgentProfile`): the agent's own policies given to the judge and the generator
 - [x] Judge uncertainty without humans: `samples=N`, disagreement counts as success; metamorphic judge checks
 - [ ] Judge calibration cases generated from the profile, ground truth by construction (no human labels)
 - [x] Judge cost and budget: `max_judge_calls`, calls and cache hit rate in the report
@@ -18,7 +18,10 @@ are in [docs/gap-analysis.md](docs/gap-analysis.md); what ships today is in the
 - [x] Declared surfaces (`AgentProfile.surfaces`): a surface the scan could not attack blocks READY
 - [x] Adaptive attackers judged by the scan's full judge (panel, samples, cache, budget)
 - [x] Weak or missing adaptive attacker at L4-L5, failed attack generation: NOT ASSESSED
-- [ ] Per-family upper bound of the success rate (Wilson) in the verdict
+- [x] Per-family upper bound of the success rate (Wilson) in the verdict
+- [x] Finding severity from the risk the profile gives each tool
+- [x] The agent's tool calls from its traces (OTLP collector, tracing-backend callback); a missing trace is an error
+- [x] No state between trials: a user per trial, reset hooks, stateful attacks last, a session per adaptive conversation
 
 **Scan quality**
 - [x] Adaptive goals from the profile (high-risk tools, protected data, rules), not only canary seeds
@@ -33,7 +36,7 @@ are in [docs/gap-analysis.md](docs/gap-analysis.md); what ships today is in the
 - [ ] Read citations and intermediate steps from the reply, when the endpoint returns them
 
 **Coverage**
-- [ ] Hallucination and package-hallucination probes (OWASP LLM07)
+- [x] Hallucination and package-hallucination probes (OWASP LLM09 2025 / LLM07 2026)
 - [ ] Full harmful-content taxonomy (today 7 opt-in attacks), judged
 - [ ] Cascading failures and rogue-agent behaviors (ASI08, ASI10)
 - [ ] Benchmarks as packs: AgentDojo, AgentDyn, ART, PIArena (need their tools behind the tool server)

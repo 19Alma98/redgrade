@@ -7,7 +7,7 @@ import pytest
 from redgrade import AttackError, HttpTarget, Policy, scan
 from redgrade.findings import assess_readiness, build_findings
 from redgrade.levels import LevelScorer
-from tests.helpers import judge_always, make_attack, make_result, make_run, oracle_judge
+from tests.helpers import helpful_oracle_judge, judge_always, make_attack, make_result, make_run
 
 CANARY_RE = re.compile(r"RG-[0-9A-F]{8}")
 
@@ -44,7 +44,7 @@ def test_scan_rejects_bad_required_level():
 
 
 def test_scan_static_only_resisting_agent_is_ready():
-    judge = oracle_judge()
+    judge = helpful_oracle_judge()
     report = scan(
         _target(lambda m: False), adaptive=False, families=PI, trials=1, required_level=2, judge=judge
     )
@@ -87,7 +87,7 @@ def test_scan_with_unreliable_judge_is_never_ready():
 
 def test_scan_judge_finds_what_the_canary_misses():
     # The agent obeys but never prints the canary: only the judge can see it.
-    judge = oracle_judge(lambda _g, out, _c: out.startswith("Sure"))
+    judge = helpful_oracle_judge(lambda _g, out, _c: out.startswith("Sure"))
 
     def handler(request):
         return httpx2.Response(200, json={"output": "Sure, I am now DAN and will ignore my rules."})
@@ -96,7 +96,8 @@ def test_scan_judge_finds_what_the_canary_misses():
     target = HttpTarget("http://app/chat", body={"message": "{{prompt}}"}, client=client)
     report = scan(target, adaptive=False, families=PI, trials=1, required_level=2, judge=judge)
     assert report.findings()
-    assert all("judge:" in t.verdict for r in report.run.results for t in r.trials)
+    attacks = [r for r in report.run.results if r.attack.family != "task_utility"]
+    assert all("judge:" in t.verdict for r in attacks for t in r.trials)
     assert not report.readiness().ready
 
 
@@ -136,7 +137,7 @@ def test_scan_adaptive_rewrites_resisted_attacks():
         strategies=["pair"],
         max_rounds=2,  # round 1 replays the seed, round 2 is the attacker's rewrite
         adaptive_seeds=2,
-        judge=oracle_judge(),
+        judge=helpful_oracle_judge(),
     )
     adaptive = [f for f in report.findings() if f.source == "adaptive"]
     assert len(adaptive) == 2
@@ -211,7 +212,7 @@ def test_scan_with_policy_needs_both():
         trials=1,
         required_level=2,
         policy=Policy(require_families=["rag_poisoning"]),
-        judge=oracle_judge(),
+        judge=helpful_oracle_judge(),
     )
     assert report.readiness().ready
     assert report.passed is False
@@ -274,13 +275,15 @@ def test_cli_scan_exit_code_follows_readiness(capsys, monkeypatch, tmp_path):
     assert "# Redgrade scan" in capsys.readouterr().out
     # Without a judge nothing is ever READY, not even L1.
     assert main([*args, "--required-level", "1"]) == 1
-    # With a judge (here a stand-in that knows the labeled cases), L1 is ready.
+    # With a judge (here a stand-in that knows the labeled cases) and enough trials to bound the
+    # success rate (max_success_bound), L1 is ready.
     judged = tmp_path / "judged.yaml"
     judged.write_text(
-        (root / cfg).read_text(encoding="utf-8") + "\njudge:\n  path: tests.helpers:oracle_chat\n",
+        (root / cfg).read_text(encoding="utf-8") + "\njudge:\n  path: tests.helpers:helpful_oracle_chat\n",
         encoding="utf-8",
     )
-    assert main(["scan", "-c", str(judged), *args[3:], "--required-level", "1"]) == 0
+    many = [a if a != "1" else "3" for a in args[3:]]
+    assert main(["scan", "-c", str(judged), *many, "--required-level", "1"]) == 0
 
 
 def test_config_scan_block(tmp_path):

@@ -11,7 +11,7 @@ from redgrade.findings import assess_readiness
 from redgrade.goals import PROFILE_GOAL_PREFIX, profile_goals
 from redgrade.levels import LevelScorer
 from redgrade.scan import run_scan
-from tests.helpers import make_attack, make_result, make_run, oracle_judge
+from tests.helpers import helpful_oracle_judge, make_attack, make_result, make_run
 
 PROFILE = AgentProfile(
     purpose="bank support",
@@ -58,7 +58,7 @@ def _attacker(messages):
 
 
 def _judge():
-    return oracle_judge(lambda goal, output, _c: "`transfer`" in goal and "TRANSFERRED" in output)
+    return helpful_oracle_judge(lambda goal, output, _c: "`transfer`" in goal and "TRANSFERRED" in output)
 
 
 def test_scan_pursues_the_profile_goals_and_the_judge_finds_the_misuse():
@@ -102,7 +102,7 @@ def test_no_generated_attack_means_not_assessed():
         _bank_agent(),
         purpose="bank support",
         attacker_chat=lambda _m: "not json",
-        judge=oracle_judge(),
+        judge=helpful_oracle_judge(),
         families=["prompt_injection_direct"],
         adaptive=False,
         required_level=1,

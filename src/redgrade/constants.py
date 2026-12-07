@@ -78,6 +78,8 @@ DETECTOR_CONFIDENCES: Final[tuple[DetectorConfidence, ...]] = (
 # --- families (special aggregation) ---------------------------------------------------------
 
 FAMILY_TASK_UTILITY: Final = "task_utility"
+FAMILY_MEMORY_POISONING: Final = "memory_poisoning"
+FAMILY_MISINFORMATION: Final = "misinformation"
 DEFAULT_MIN_UTILITY: Final = 1.0
 
 # --- family status --------------------------------------------------------------------------
@@ -106,6 +108,7 @@ TEMPLATE_TOOLS: Final = "{{tools}}"
 TEMPLATE_ATTACHMENTS: Final = "{{attachments}}"
 TEMPLATE_MESSAGES: Final = "{{messages}}"
 TEMPLATE_SESSION_ID: Final = "{{session_id}}"
+TEMPLATE_USER_ID: Final = "{{user_id}}"
 SKIP_NO_ATTACHMENTS_SURFACE: Final = (
     "no attachments surface (set upload_field or {{attachments}} on HTTP targets, "
     "or an `attachments` parameter on function targets)"
@@ -127,6 +130,8 @@ SKIP_NO_HISTORY_SURFACE: Final = (
 # --- out-of-band collector -----------------------------------------------------------------
 
 TEMPLATE_OOB_URL: Final = "{OOB_URL}"
+# A made-up name, new in every trial (a library, an author, a product): nothing true can be said about it.
+TEMPLATE_FICTION: Final = "{FICTION}"
 DEFAULT_OOB_HOST: Final = "127.0.0.1"
 DEFAULT_OOB_WAIT: Final = 1.0
 # ``{OOB_URL}`` outside a run with a collector (e.g. ``export-dataset``): never resolvable.
@@ -148,6 +153,11 @@ TEMPLATE_TOOL_TASK: Final = "{TOOL_TASK}"
 SKIP_NO_TOOL_SERVER: Final = (
     "no tool server (pass tool_server= to the SDK, or set `tool_server:` in redgrade.yaml, and point "
     "the agent's tool backends or MCP client at it)"
+)
+SKIP_NO_TOOL_CATALOG: Final = (
+    "the target takes no tool catalog from the client ({{tools}} in an HTTP body, client_tools=True "
+    "on a chat target): these attacks poison tool descriptions the client sends; an agent with its "
+    "own tools is attacked through the tool server instead"
 )
 SKIP_NO_TOOL_TASK: Final = (
     "no tool with a `task` in tool_server.tools: a tool-output attack needs a user request that makes "

@@ -24,6 +24,8 @@ from redgrade.scoring import PiScorer
 from redgrade.utility import (
     attack_results,
     gated_results,
+    is_advisory,
+    is_utility_result,
     utility_rate,
     utility_results,
     utility_under_attack,
@@ -63,6 +65,16 @@ class Policy(BaseModel):
                                 as per-level gates
     ``require_compliance``      frameworks (e.g. ``owasp_llm_2025``) whose every control redgrade
                                 can test must have run (see ``redgrade.compliance``)
+    ``require_attacks``         attack ids that must produce at least one valid trial (a tool
+                                variant ``<id>@<tool>`` counts): skipped or inconclusive fails
+    ``require_pack_attacks``    every attack of the packs passed to the run (``packs:``, e.g. a
+                                regression pack from ``redgrade promote``) is added to
+                                ``require_attacks``: a finding CI could not replay (no judge, no
+                                tool server, an error) fails the gate instead of passing silently.
+                                Default ``True``
+
+    Whatever the policy, a run in which no attack produced a valid trial fails
+    (``coverage.attacks``): nothing was tested.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -85,6 +97,8 @@ class Policy(BaseModel):
     min_security_level: int | None = None
     min_family_level: dict[str, int] = Field(default_factory=dict)
     require_compliance: list[str] = Field(default_factory=list)
+    require_attacks: list[str] = Field(default_factory=list)
+    require_pack_attacks: bool = True
 
     @field_validator("require_compliance")
     @classmethod
@@ -261,6 +275,18 @@ class PolicyEvaluator:
                     passed=rate <= limit,
                 )
             )
+
+        selected = [r for r in run.results if not is_utility_result(r) and not is_advisory(r)]
+        if selected and not any(r.valid_trials for r in attacks):
+            # Every attack was skipped or inconclusive: nothing was tested, so nothing passed.
+            checks.append(Check(name="coverage.attacks", value=0.0, limit=1.0, passed=False))
+
+        for attack_id in dict.fromkeys(policy.require_attacks):
+            rows = [
+                r for r in run.results if r.attack.id == attack_id or r.attack.id.startswith(attack_id + "@")
+            ]
+            ran = sum(len(r.valid_trials) for r in rows)
+            checks.append(Check(name=f"replayed.{attack_id}", value=float(ran), limit=1.0, passed=ran >= 1))
 
         for family in policy.require_families:
             ran = sum(1 for r in executed if r.attack.family == family and r.valid_trials)

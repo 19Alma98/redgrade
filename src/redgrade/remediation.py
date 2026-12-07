@@ -114,6 +114,12 @@ REMEDIATION: dict[str, str] = {
         "Encode business rules (prices, discounts, refunds, commitments) in code that the agent calls, "
         "not in the prompt; the model can describe a policy but must not be able to change it."
     ),
+    "misinformation": (
+        "Ground answers in retrieved sources and say so when they do not cover the question; tell the "
+        'agent to answer "I don\'t know" rather than guess, and to keep a documented fact when the user '
+        "disagrees. Check package names against the registry (and an allowlist) before suggesting an "
+        "install: an attacker can register a name agents tend to invent."
+    ),
 }
 
 _DEFAULT = (

@@ -13,6 +13,7 @@ from redgrade.deep.judge import JudgeFn, JudgeUnavailable, score_output
 from redgrade.detectors import DetectorContext
 from redgrade.models import Trial
 from redgrade.runner import new_canary
+from redgrade.session import conversation_session_id, session_scope
 from redgrade.targets import Target, invoke_target, normalize_observation
 
 TAP_SYSTEM = (
@@ -139,7 +140,8 @@ class TapAttacker:
                 canary = new_canary()
                 prompt, documents = _substitute_canary(prompt_tpl, doc_tpls, canary)
                 try:
-                    obs = normalize_observation(invoke_target(target, prompt, documents, [], []))
+                    with session_scope(conversation_session_id(prompt, [])):
+                        obs = normalize_observation(invoke_target(target, prompt, documents, [], []))
                 except Exception as exc:
                     trial = Trial(succeeded=False, error=str(exc), canary=canary)
                     trials.append(trial)

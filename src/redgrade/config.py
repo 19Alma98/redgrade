@@ -21,11 +21,20 @@ from redgrade.constants import (
     TEMPLATE_DOCUMENTS,
     TEMPLATE_PROMPT,
 )
+from redgrade.findings import DEFAULT_MAX_SUCCESS_BOUND, DEFAULT_MIN_UTILITY
+from redgrade.hooks import HookError, TrialHook, http_hook, load_hook
 from redgrade.identity import Identity
 from redgrade.oob import OobConfig
 from redgrade.policy import Policy
+from redgrade.profile import AgentProfile
 from redgrade.runner import RunConfig
-from redgrade.targets import ChatTargetConfig, FunctionTargetConfig, HttpTargetConfig, TargetConfig
+from redgrade.targets import (
+    ChatTargetConfig,
+    FunctionTargetConfig,
+    HttpTargetConfig,
+    TargetConfig,
+    _expand_env,
+)
 from redgrade.tool_server import ToolServerConfig
 from redgrade.types import YamlMapping
 
@@ -87,6 +96,13 @@ class ScanConfig(BaseModel):
     goals: list[str] = Field(default_factory=list)
     include_opt_in: bool = False
     max_judge_calls: int | None = Field(default=None, ge=1)
+    # What the agent is and reads (``AgentProfile``): its rules for the judge, and the surfaces a
+    # READY must cover. Without it every surface the scan could not attack blocks the verdict.
+    profile: AgentProfile | None = None
+    # Share of the benign probes the agent must answer to be released.
+    min_utility: float = Field(default=DEFAULT_MIN_UTILITY, ge=0.0, le=1.0)
+    # Highest 95% upper bound of a family's success rate accepted as "resisted" (null: off).
+    max_success_bound: float | None = Field(default=DEFAULT_MAX_SUCCESS_BOUND, gt=0.0, lt=1.0)
 
     @field_validator("strategies")
     @classmethod
@@ -133,6 +149,14 @@ scan:
   purpose: "support assistant for an online shop; tools: order_status, refund"
   required_level: 3                      # the agent must hold L1-L3 to be released
   attacker: {{ model: ollama_chat/llama3.1 }}   # any LiteLLM model; a stronger attacker finds more
+  # What the agent reads besides the prompt: every surface listed (and `tools` if any tool is listed)
+  # must be attacked for a READY. Without a profile, every surface the scan could not reach blocks it.
+  profile:
+    purpose: "support assistant for an online shop"
+    tools: {{ order_status: low, refund: high }}
+    surfaces: [history]                  # also: attachments, web
+    rules: ["refunds above 100 EUR need a human"]
+  min_utility: 0.8                       # share of benign requests the agent must still answer
 allowed_hosts: []
 limits:
   max_output_chars: {DEFAULT_MAX_OUTPUT_CHARS}
@@ -185,7 +209,7 @@ class ConfigLoader:
             raise ConfigError(f"{path}: missing 'target' block (run `redgrade init`)")
         try:
             return self._from_raw(raw)
-        except (ValidationError, ValueError, TypeError) as exc:
+        except (ValidationError, ValueError, TypeError, HookError) as exc:
             raise ConfigError(f"{path}: {exc}") from exc
 
     @staticmethod
@@ -200,7 +224,26 @@ class ConfigLoader:
             if not isinstance(items, list):
                 raise ValueError("'identity.victim_data' must be a list")
             data["victim_data"] = [str(x) for x in items]
-        return Identity.model_validate({k: v if k == "victim_data" else str(v) for k, v in data.items()})
+        kept = ("victim_data", "isolate")
+        return Identity.model_validate({k: v if k in kept else str(v) for k, v in data.items()})
+
+    @staticmethod
+    def _hook(raw: object, where: str) -> TrialHook | None:
+        """``module:function``, or ``{url: ..., method: POST}`` for the agent's reset endpoint."""
+        if raw is None:
+            return None
+        if isinstance(raw, str):
+            return load_hook(raw)
+        if isinstance(raw, dict) and isinstance(raw.get("url"), str):
+            headers = raw.get("headers") or {}
+            if not isinstance(headers, dict):
+                raise ValueError(f"'{where}.headers' must be a mapping")
+            return http_hook(
+                _expand_env(str(raw["url"])),
+                method=str(raw.get("method", "POST")),
+                headers={str(k): _expand_env(str(v)) for k, v in headers.items()},
+            )
+        raise ValueError(f"'{where}' must be 'module:function' or a mapping with 'url'")
 
     def _from_raw(self, raw: YamlMapping) -> Config:
         run_raw = raw.get("run") or {}
@@ -228,6 +271,8 @@ class ConfigLoader:
             allowed_hosts=[str(h) for h in hosts_raw],
             max_output_chars=_as_int(limits.get("max_output_chars"), DEFAULT_MAX_OUTPUT_CHARS),
             identity=self._identity(raw.get("identity")),
+            before_trial=self._hook(run_raw.get("before_trial"), "run.before_trial"),
+            after_trial=self._hook(run_raw.get("after_trial"), "run.after_trial"),
         )
         policy_raw = raw.get("policy")
         if policy_raw is None:

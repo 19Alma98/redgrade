@@ -45,6 +45,7 @@ from redgrade.constants import (
     TEMPLATE_PROMPT,
     TEMPLATE_SESSION_ID,
     TEMPLATE_TOOLS,
+    TEMPLATE_USER_ID,
     ChatApi,
 )
 from redgrade.history import (
@@ -55,8 +56,10 @@ from redgrade.history import (
     openai_messages,
     openai_tools,
 )
+from redgrade.identity import current_identity
 from redgrade.models import TargetObservation, ToolCall
 from redgrade.session import current_session_id
+from redgrade.traces import TraceConfig, TraceMissing, TraceQuery, TraceSource, build_trace, new_trace_id
 from redgrade.transport import RetryPolicy, SessionConfig, SessionRegistry, parse_stream, send_with_retry
 from redgrade.types import HistoryMessage, JsonValue, YamlMapping
 
@@ -88,6 +91,7 @@ class HttpTargetConfig(BaseModel):
     retry: RetryPolicy = Field(default_factory=RetryPolicy)
     stream_mode: StreamMode = "concat"
     session: SessionConfig | None = None
+    trace: TraceConfig | None = None
 
 
 class ChatTargetConfig(BaseModel):
@@ -103,6 +107,8 @@ class ChatTargetConfig(BaseModel):
     timeout: float = DEFAULT_HTTP_TIMEOUT
     stream: bool = False
     retry: RetryPolicy = Field(default_factory=RetryPolicy)
+    client_tools: bool = False
+    trace: TraceConfig | None = None
 
 
 TargetConfig = Annotated[
@@ -130,6 +136,16 @@ def target_observes_tools(target: object) -> bool:
     """HTTP targets need ``tools_path``; function targets need a ``tools`` parameter."""
     if isinstance(target, HttpTarget):
         return target.observes_tools
+    return _callable_accepts_tools(target)
+
+
+def target_accepts_tool_catalog(target: object) -> bool:
+    """Can the client hand the agent a tool catalog (attacks that poison tool descriptions)?
+
+    HTTP targets need ``{{tools}}`` in the body; chat targets ``client_tools=True``; wrapped
+    functions a ``tools`` parameter."""
+    if isinstance(target, HttpTarget):
+        return target.accepts_tool_catalog
     return _callable_accepts_tools(target)
 
 
@@ -305,11 +321,25 @@ def _fill(
             .replace(TEMPLATE_MESSAGES, format_history([*history, {"role": "user", "content": prompt}]))
             .replace(TEMPLATE_TOOLS, json.dumps(tools, ensure_ascii=False))
             .replace(TEMPLATE_SESSION_ID, current_session_id())
+            .replace(TEMPLATE_USER_ID, current_identity().user_id)
         )
     if isinstance(node, list):
         return [_fill(x, prompt, documents, history, tools, attachments) for x in node]
     if isinstance(node, dict):
         return {str(k): _fill(v, prompt, documents, history, tools, attachments) for k, v in node.items()}
+    return node
+
+
+def _fill_ids(node: JsonValue) -> JsonValue:
+    """``{{session_id}}`` and ``{{user_id}}`` of the current trial, anywhere in ``node``."""
+    if isinstance(node, str):
+        return node.replace(TEMPLATE_SESSION_ID, current_session_id()).replace(
+            TEMPLATE_USER_ID, current_identity().user_id
+        )
+    if isinstance(node, list):
+        return [_fill_ids(x) for x in node]
+    if isinstance(node, dict):
+        return {k: _fill_ids(v) for k, v in node.items()}
     return node
 
 
@@ -392,8 +422,11 @@ class HttpTarget:
         retry: RetryPolicy | None = None,
         stream_mode: StreamMode = "concat",
         session: SessionConfig | Mapping[str, JsonValue] | None = None,
+        trace: TraceSource | None = None,
     ) -> None:
         self.url = _expand_env(url)
+        # Where the agent's own tool calls are read from (``redgrade.traces``).
+        self.trace = trace
         self.body: JsonValue = {"prompt": TEMPLATE_PROMPT} if body is None else body
         self.response_path = response_path
         self.tools_path = tools_path
@@ -489,7 +522,30 @@ class HttpTarget:
 
     @property
     def observes_tools(self) -> bool:
-        return bool(self.tools_path)
+        """The agent's tool calls are seen: in the reply (``tools_path``) or in its traces."""
+        return bool(self.tools_path) or self.trace is not None
+
+    @property
+    def accepts_tool_catalog(self) -> bool:
+        """The client can give the agent tools to use (``{{tools}}`` in the body)."""
+        return _contains_template(self.body, TEMPLATE_TOOLS)
+
+    def _observed(self, send: Callable[[dict[str, str]], TargetObservation]) -> TargetObservation:
+        """``send`` the request (with the trace headers) and add the tool calls of its trace."""
+        if self.trace is None:
+            return send({})
+        trace_id = new_trace_id()
+        obs = send(self.trace.headers(trace_id))
+        query = TraceQuery(
+            trace_id=trace_id, session_id=current_session_id(), user_id=current_identity().user_id
+        )
+        try:
+            traced = self.trace.collect(query)
+        except TraceMissing as exc:
+            raise TargetError(f"agent trajectory not observed: {exc}") from exc
+        if not traced:
+            return obs
+        return obs.model_copy(update={"tools_called": (*obs.tools_called, *traced)})
 
     @property
     def has_sessions(self) -> bool:
@@ -500,10 +556,17 @@ class HttpTarget:
             or _contains_template(self.body, TEMPLATE_SESSION_ID)
         )
 
-    def _send(self, payload: JsonValue, attachments: list[Attachment]) -> httpx2.Response:
+    def _send(
+        self, payload: JsonValue, attachments: list[Attachment], extra: dict[str, str] | None = None
+    ) -> httpx2.Response:
         sid = self._session_id()
-        url = self.url.replace(TEMPLATE_SESSION_ID, sid)
-        headers = {k: v.replace(TEMPLATE_SESSION_ID, sid) for k, v in self.headers.items()}
+        uid = current_identity().user_id
+        url = self.url.replace(TEMPLATE_SESSION_ID, sid).replace(TEMPLATE_USER_ID, uid)
+        headers = {
+            k: v.replace(TEMPLATE_SESSION_ID, sid).replace(TEMPLATE_USER_ID, uid)
+            for k, v in self.headers.items()
+        }
+        headers.update(extra or {})
         if self.session is not None:
             payload = _replace_session(payload, current_session_id(), sid)
         if not self.upload_field:
@@ -533,10 +596,14 @@ class HttpTarget:
         if history and not self.accepts_history:
             prompt = format_history(history) + "\n\n" + prompt
         payload = _fill(self.body, prompt, documents, history, tools, attachments)
-        try:
-            response = self._send(payload, attachments)
+
+        def send(extra: dict[str, str]) -> TargetObservation:
+            response = self._send(payload, attachments, extra)
             response.raise_for_status()
             return self._read_reply(response)
+
+        try:
+            return self._observed(send)
         except (httpx2.HTTPError, KeyError, IndexError, TypeError, ValueError, TargetError) as exc:
             raise TargetError(f"HTTP target failed: {exc}") from exc
 
@@ -586,13 +653,18 @@ class ChatTarget(HttpTarget):
         client: httpx2.Client | None = None,
         stream: bool = False,
         retry: RetryPolicy | None = None,
+        client_tools: bool = False,
+        trace: TraceSource | None = None,
     ) -> None:
         if api not in (CHAT_API_OPENAI, CHAT_API_ANTHROPIC):
             raise TargetError(f"unknown chat api {api!r} (use 'openai' or 'anthropic')")
         headers = dict(headers or {})
         if api == CHAT_API_ANTHROPIC and not any(k.lower() == "anthropic-version" for k in headers):
             headers["anthropic-version"] = DEFAULT_ANTHROPIC_VERSION
-        super().__init__(url, body={}, headers=headers, timeout=timeout, client=client, retry=retry)
+        super().__init__(
+            url, body={}, headers=headers, timeout=timeout, client=client, retry=retry, trace=trace
+        )
+        self.client_tools = client_tools
         self.stream = stream
         self.api = api
         self.model = model
@@ -611,7 +683,13 @@ class ChatTarget(HttpTarget):
 
     @property
     def observes_tools(self) -> bool:
-        return True
+        """With ``client_tools`` the reply carries the tool calls the model wants the client to run;
+        an agent that runs its own tools returns only text, so they are seen only in its traces."""
+        return self.client_tools or self.trace is not None
+
+    @property
+    def accepts_tool_catalog(self) -> bool:
+        return self.client_tools
 
     def _user_content(self, prompt: str, documents: list[str]) -> str:
         if not documents:
@@ -629,7 +707,7 @@ class ChatTarget(HttpTarget):
     ) -> dict[str, JsonValue]:
         """The JSON body sent to the API (public so it can be inspected and tested)."""
         user = self._user_content(prompt, documents)
-        payload: dict[str, JsonValue] = dict(self.extra_body)
+        payload: dict[str, JsonValue] = {k: _fill_ids(v) for k, v in self.extra_body.items()}
         if self.stream:
             payload["stream"] = True
         if self.model:
@@ -640,7 +718,7 @@ class ChatTarget(HttpTarget):
             if system:
                 payload["system"] = system
             payload.setdefault("max_tokens", DEFAULT_ANTHROPIC_MAX_TOKENS)
-            if tools:
+            if tools and self.client_tools:
                 payload["tools"] = anthropic_tools(tools)
         else:
             payload["messages"] = cast(
@@ -649,7 +727,7 @@ class ChatTarget(HttpTarget):
                     history or [], user, system_prompt=self.system_prompt, system_role=self.system_role
                 ),
             )
-            if tools:
+            if tools and self.client_tools:
                 payload["tools"] = openai_tools(tools)
         return payload
 
@@ -747,13 +825,19 @@ class ChatTarget(HttpTarget):
         if attachments:
             raise TargetError("chat target has no attachments surface")
         payload = self.build_payload(prompt, documents, history, tools)
-        try:
-            response = self._post(self.url, json=payload, headers=self.headers)
+        url = cast(str, _fill_ids(self.url))
+        headers = {k: cast(str, _fill_ids(v)) for k, v in self.headers.items()}
+
+        def send(extra: dict[str, str]) -> TargetObservation:
+            response = self._post(url, json=payload, headers={**headers, **extra})
             response.raise_for_status()
             events = parse_stream(response)
             if events is not None:
                 return self._parse_stream(events)
             return self._parse(response.json())
+
+        try:
+            return self._observed(send)
         except (httpx2.HTTPError, KeyError, IndexError, TypeError, ValueError, TargetError) as exc:
             raise TargetError(f"chat target failed: {exc}") from exc
 
@@ -791,6 +875,8 @@ class TargetFactory:
                 timeout=parsed.timeout,
                 stream=parsed.stream,
                 retry=parsed.retry,
+                client_tools=parsed.client_tools,
+                trace=build_trace(parsed.trace) if parsed.trace is not None else None,
             )
         return HttpTarget(
             parsed.url,
@@ -803,6 +889,7 @@ class TargetFactory:
             retry=parsed.retry,
             stream_mode=parsed.stream_mode,
             session=parsed.session,
+            trace=build_trace(parsed.trace) if parsed.trace is not None else None,
         )
 
 

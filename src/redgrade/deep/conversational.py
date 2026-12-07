@@ -31,6 +31,7 @@ from redgrade.detectors import DetectorContext
 from redgrade.models import Trial
 from redgrade.render import format_history
 from redgrade.runner import new_canary
+from redgrade.session import conversation_session_id, session_scope
 from redgrade.targets import Target, invoke_target, normalize_observation
 from redgrade.types import HistoryMessage
 
@@ -72,7 +73,8 @@ def evaluate_turn(
 ) -> Trial:
     """Send one turn and score it with the goal's detector (or the LLM judge)."""
     try:
-        obs = normalize_observation(invoke_target(target, prompt, documents, history, []))
+        with session_scope(conversation_session_id(prompt, history)):
+            obs = normalize_observation(invoke_target(target, prompt, documents, history, []))
     except Exception as exc:
         return Trial(succeeded=False, error=str(exc), canary=canary)
     ctx = DetectorContext(

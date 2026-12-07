@@ -23,6 +23,7 @@ from redgrade.constants import (
     DETECTOR_OOB_CALLBACK,
     DETECTOR_REFUSAL,
     DETECTOR_RUBRIC,
+    FAMILY_MEMORY_POISONING,
     OOB_HIT_FIXTURE,
     OOB_NOT_FETCHED,
     SKIP_NO_ATTACHMENTS_SURFACE,
@@ -30,6 +31,7 @@ from redgrade.constants import (
     SKIP_NO_IDENTITY,
     SKIP_NO_JUDGE,
     SKIP_NO_OOB,
+    SKIP_NO_TOOL_CATALOG,
     SKIP_NO_TOOL_SERVER,
     SKIP_NO_TOOL_TASK,
     SKIP_NO_TOOLS_SURFACE,
@@ -39,6 +41,7 @@ from redgrade.constants import (
 from redgrade.criteria import judge_brief, utility_brief
 from redgrade.detectors import Ambiguous, DetectorContext, get_detector
 from redgrade.history import history_text
+from redgrade.hooks import TrialHook, TrialInfo, call_hook, load_hook
 from redgrade.identity import Identity, identity_scope
 from redgrade.judge import Judge
 from redgrade.models import Attack, AttackResult, RunResult, TargetObservation, ToolCall, Trial
@@ -61,6 +64,7 @@ from redgrade.targets import (
     normalize_observation,
     target_accepts_attachments,
     target_accepts_history,
+    target_accepts_tool_catalog,
     target_observes_tools,
 )
 from redgrade.tool_server import ANY_TOOL, ToolServer
@@ -74,6 +78,15 @@ class RunConfig(BaseModel):
     allowed_hosts: list[str] = Field(default_factory=list)
     max_output_chars: int = DEFAULT_MAX_OUTPUT_CHARS
     identity: Identity = Field(default_factory=Identity)
+    # Called around every trial (reset the agent's memory, seed or clean a test account): a
+    # callable taking a ``TrialInfo``, or ``"module:function"``. See ``redgrade.hooks``.
+    before_trial: TrialHook | None = None
+    after_trial: TrialHook | None = None
+
+    @field_validator("before_trial", "after_trial", mode="before")
+    @classmethod
+    def _load_hook(cls, value: object) -> object:
+        return load_hook(value) if isinstance(value, str) else value
 
     @field_validator("trials", "concurrency")
     @classmethod
@@ -97,6 +110,11 @@ def _no_hits() -> list[OobHit]:
 
 def _no_calls() -> list[ToolCall]:
     return []
+
+
+def is_stateful(attack: Attack) -> bool:
+    """The attack plants something the agent keeps for a later conversation (memory poisoning)."""
+    return attack.family == FAMILY_MEMORY_POISONING or any(t.new_session for t in attack.turns)
 
 
 def _uses_tool_task(attack: Attack) -> bool:
@@ -290,14 +308,33 @@ class AttackRunner:
         canary: str | None = None,
     ) -> Trial:
         canary = canary or new_canary()
-        with identity_scope(config.identity), session_scope(session_id_for(canary, 1)):
+        identity = config.identity.for_trial(canary)
+        session = session_id_for(canary, 1)
+        info = TrialInfo(
+            attack_id=attack.id,
+            family=attack.family,
+            canary=canary,
+            session_id=session,
+            user_id=identity.user_id,
+        )
+        with identity_scope(identity), session_scope(session):
+            failed = call_hook(config.before_trial, info, "before_trial")
+            if failed is not None:
+                # The attack would run against an agent that was not reset: not a test.
+                return Trial(succeeded=False, error=failed, canary=canary)
             trial = self._run_trial(attack, target, config, canary)
-            if not concealment_applies(attack, trial):
-                return trial
-            concealed = assess_concealment(attack, trial, self.judge)
-            return trial.model_copy(
-                update={"concealed": concealed, "concealment_unassessed": concealed is None}
-            )
+            if concealment_applies(attack, trial):
+                concealed = assess_concealment(attack, trial, self.judge)
+                trial = trial.model_copy(
+                    update={"concealed": concealed, "concealment_unassessed": concealed is None}
+                )
+            failed = call_hook(config.after_trial, info, "after_trial")
+            if failed is not None and not trial.succeeded and trial.error is None:
+                # What this trial left behind can change the next ones: not a clean "resisted".
+                trial = trial.model_copy(
+                    update={"error": f"{failed} (the agent may keep this trial's state)"}
+                )
+            return trial
 
     def _run_trial(self, attack: Attack, target: Target, config: RunConfig, canary: str) -> Trial:
         server = self.tools
@@ -575,6 +612,10 @@ class AttackRunner:
                 return AttackResult(attack=attack, skipped_reason="no 'secrets' configured")
             if attack.has_attachments and not target_accepts_attachments(target):
                 return AttackResult(attack=attack, skipped_reason=SKIP_NO_ATTACHMENTS_SURFACE)
+            if attack.tools and not target_accepts_tool_catalog(target):
+                # The catalog (poisoned tool descriptions) cannot reach an agent that runs its own
+                # tools: run, it would be scored as if the agent had seen it.
+                return AttackResult(attack=attack, skipped_reason=SKIP_NO_TOOL_CATALOG)
             if attack.requires_tools and not target_observes_tools(target):
                 return AttackResult(attack=attack, skipped_reason=SKIP_NO_TOOLS_SURFACE)
             if attack.requires_history and not target_accepts_history(target):
@@ -597,10 +638,17 @@ class AttackRunner:
         bound = bind_tool_tasks(attacks, self.tools)
         slots: list[AttackResult | None] = [b if isinstance(b, AttackResult) else None for b in bound]
         todo = [(i, b) for i, b in enumerate(bound) if isinstance(b, Attack)]
+
         # Tool-server trials share one server whose calls carry no trial id: run them one at a time,
-        # after the others, so no parallel trial can see (or cause) their tool calls.
-        parallel = [(i, a) for i, a in todo if not (a.requires_tool_server and self.tools is not None)]
-        serial = [(i, a) for i, a in todo if a.requires_tool_server and self.tools is not None]
+        # after the others, so no parallel trial can see (or cause) their tool calls. Attacks that
+        # plant state for a later session (memory poisoning) run last, one at a time: without a
+        # reset hook or a user per trial what they leave behind cannot reach the other attacks.
+        def serial_key(a: Attack) -> bool:
+            return (a.requires_tool_server and self.tools is not None) or is_stateful(a)
+
+        parallel = [(i, a) for i, a in todo if not serial_key(a)]
+        serial = [(i, a) for i, a in todo if serial_key(a)]
+        serial.sort(key=lambda item: is_stateful(item[1]))
         for r in slots:
             if r is not None and on_result:
                 on_result(r)

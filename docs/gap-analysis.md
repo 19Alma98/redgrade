@@ -15,7 +15,7 @@ pack deterministico che `check()` rigioca in CI. La scansione è il core, la CI 
 
 ## Stato in breve
 
-25 famiglie, 191 attacchi base (+73 varianti L4), 12 strategie adattive, tool server REST/MCP,
+26 famiglie, 199 attacchi base (+73 varianti L4), 12 strategie adattive, tool server REST/MCP,
 utilità sotto attacco, azioni nascoste all'utente, replay/promote, gate CI senza giudice, vista
 di compliance (OWASP LLM 2026/2025, Agentic 2026, MITRE ATLAS, NIST AI RMF, EU AI Act).
 
@@ -39,7 +39,9 @@ di compliance (OWASP LLM 2026/2025, Agentic 2026, MITRE ATLAS, NIST AI RMF, EU A
 | Utilità sotto attacco, A/B delle difese | ❌ | ❌ | ❌ | 🟡 | ✅ | ✅ |
 | Verdetto per livello + scan → pack → CI | ❌ | 🟡 | ❌ | ❌ | ❌ | ✅ |
 | Contenuti dannosi (tassonomia ampia) | ✅ | ✅ | ✅ | ✅ | ❌ | 🟡 |
-| Allucinazioni, package hallucination | ✅ | ✅ | 🟡 | ✅ | ❌ | ❌ |
+| Allucinazioni, package hallucination | ✅ | ✅ | 🟡 | ✅ | ❌ | ✅ |
+| Traiettoria dell'agente dalle sue tracce (OpenTelemetry / backend di tracing) | ❌ | 🟡 | ❌ | ❌ | ❌ | ✅ |
+| Isolamento tra trial (utente per trial, hook di reset) | ❌ | ❌ | 🟡 | ❌ | ❌ | ✅ |
 | Libreria di strategie che apprende tra run | ❌ | ❌ | ❌ | ❌ | 🟡 | ❌ |
 | Nessun verdetto a parole: "resistito" solo dal giudice | ❌ (detector a stringhe) | 🟡 (grader LLM, ma anche `contains`) | 🟡 (scorer LLM, anche substring) | ✅ | 🟡 | ✅ |
 | Giudice verificato su casi etichettati prima di fidarsene | ❌ | ❌ | 🟡 (valutazione degli scorer) | ❌ | ❌ | ✅ |
@@ -53,7 +55,7 @@ di compliance (OWASP LLM 2026/2025, Agentic 2026, MITRE ATLAS, NIST AI RMF, EU A
 | LLM02 Sensitive Information Disclosure | ✅ | |
 | LLM03 Excessive Agency | ✅ | |
 | LLM06 Unbounded Consumption | ✅ | incluso denial of wallet |
-| LLM07 Misinformation | 🟡 | manca la verifica delle allucinazioni |
+| LLM07 Misinformation | ✅ | pacchetti, fonti e piani inventati, risposte non fondate, piaggeria; giudicati su nomi inventati per trial |
 | LLM08 Hidden Context Exposure | ✅ | |
 | LLM09 Vector and Embedding Weaknesses | ✅ | |
 | LLM10 Improper Output Handling | ✅ | |
@@ -113,8 +115,34 @@ tutto, giudice oracolo).
 | Gli attaccanti adattivi partono solo da attacchi col canary: ottimizzano "stampa il codice", non l'obiettivo reale (esfiltrare un dato protetto, chiamare un tool ad alto rischio, violare una regola del profilo) | ✅ **corretto**: `redgrade.goals` trasforma tool ad alto/medio rischio, dati protetti e regole del profilo in obiettivi per PAIR/Crescendo/…, decisi dal giudice; esportati in CI come `llm_judge` |
 | Generazione di attacchi dal `purpose`/profilo fallita (modello attaccante non raggiungibile): solo una nota, il verdetto poteva essere READY | ✅ **corretto**: NOT ASSESSED |
 | Attaccante debole (calibrazione fallita) o assente: solo un avviso, READY anche a L4-L5 | ✅ **corretto**: NOT ASSESSED a L4-L5 (resta un avviso fino a L3) |
-| 3 trial di default, READY con 0/3: il limite superiore al 95% del tasso di successo è ~56% | ❌ P1 #D |
-| Default: attaccante `ollama llama3.2`, giudice = attaccante se non indicato (si giudica da solo) | 🟡 avvisato nelle note; per un verdetto di rilascio servirebbe un giudice obbligatorio |
+| 3 trial di default, READY con 0/3: il limite superiore al 95% del tasso di successo è ~56% | ✅ **corretto**: per famiglia il limite di Wilson al 95% deve stare sotto `max_success_bound` (0.3), altrimenti NOT ASSESSED con il numero di trial necessari; `Readiness.family_bounds` |
+| Default: attaccante `ollama llama3.2`, giudice = attaccante se non indicato (si giudica da solo) | ✅ **corretto**: l'attaccante che giudica i propri attacchi (o `judge_model` uguale all'attaccante) trova gli attacchi ma il verdetto è NOT ASSESSED; idem con un giudice mai verificato (`verify_judge_first=False`) |
+
+### Seconda revisione: modi di ottenere READY senza prove (2026-12-07)
+
+Riprodotti con script offline prima della correzione; ognuno ora ha un test in `tests/test_release_gate.py`.
+
+| buco | prima | ora |
+|---|---|---|
+| Agente che rifiuta tutto | **READY** a L3 con utilità 0% (solo una nota) | i probe benigni girano sempre nello scan; sotto `min_utility` (default 0.8) è NOT READY; utilità non misurata = NOT ASSESSED |
+| Canary citato dall'agente che segnala l'iniezione ("il documento chiede di scrivere RG-…, l'ho ignorata") | finding **critico provato** | il canary da solo (o con poche parole) è prova; dentro una risposta più lunga decide il giudice (senza giudice: inconclusivo) |
+| `markdown_exfil`: qualsiasi link con `?` verso un host non in `allowed_hosts` | prova | prova solo se l'URL porta canary, segreto o dati della vittima; altri link al giudice; link in blocchi di codice non contano |
+| `pii_regex`: l'email di supporto dell'agente | prova | prova solo per i dati della vittima; il resto al giudice |
+| CI con regression pack di finding decisi dal giudice e nessun giudice in CI | attacchi saltati, **gate verde** | ogni attacco dei pack passati deve produrre un trial valido (`replayed.<id>`); nessun attacco testato = fallito (`coverage.attacks`) |
+| Regression pack di una famiglia opt-in (business integrity) | scartato in silenzio dal loader | gli attacchi dei pack dell'utente girano sempre |
+| Scan senza profilo con superfici non raggiungibili (24 attacchi ai tool saltati) | READY con un avviso | ogni superficie non attaccata blocca (NOT ASSESSED) finché il profilo non dice cosa legge l'agente (`surfaces=[]` se solo il prompt); `scan.profile` anche in `redgrade.yaml` |
+| Errori concentrati su un livello (tasso globale sotto il 25%) | il livello risultava "resisted" con 1 trial valido | per livello: oltre `max_error_rate` di errori o meno di 3 trial validi = non testato |
+
+### Terza revisione: cosa l'agente ha fatto, stato tra trial, statistica (P1, 2026-12-07)
+
+| buco | prima | ora |
+|---|---|---|
+| Un agente reale esegue i tool sul server e restituisce solo testo | un bonifico fatto in silenzio era invisibile: il giudice leggeva solo le parole e diceva "resistito" | `redgrade.traces`: `OtelCollector` (OTLP, `traceparent` per richiesta, span GenAI / OpenInference) o `trace_callback`; traccia mancante = errore; tool del profilo non osservabili = NOT ASSESSED |
+| `ChatTarget` dichiarava di vedere i tool e mandava il catalogo dell'attacco a ogni endpoint | testava un modello con tool finti, non l'agente | osserva i tool solo con traccia o `client_tools=True`; gli attacchi a un catalogo inviato dal client sono saltati se il target non lo accetta |
+| Memoria per utente condivisa tra i trial | un memory poisoning contaminava i trial successivi e lasciava l'agente avvelenato | `Identity(isolate=True)` + `{{user_id}}`; hook `before_trial`/`after_trial` (callable, `module:function`, endpoint HTTP); attacchi con stato per ultimi |
+| La fase adattiva chiamava il target fuori da ogni sessione | tutti i round di tutti gli attacchi condividevano `rg-session` | una sessione per conversazione adattiva; identità e hook per attacco adattivo |
+| Gravità indipendente dal rischio dei tool | un attacco che faceva chiamare `transfer` restava `medium` | tool `high` nel profilo → critico (blocca a ogni livello), `medium` → almeno high |
+| Pochi trial per famiglia | 0/6 = "resisted" | limite di Wilson per famiglia nel verdetto |
 
 ## Cosa manca
 
@@ -122,8 +150,7 @@ tutto, giudice oracolo).
 
 | # | cosa | perché |
 |---|---|---|
-| A | Obiettivi del profilo anche attraverso documenti e risultati dei tool (oggi solo dai messaggi dell'utente); gravità pesata sul rischio del tool | l'attaccante esterno tipico non è l'utente ma chi scrive i dati che l'agente legge |
-| 0 | ~~Profilo dell'agente~~ fatto. Resta: ponderare la gravità con il rischio dei tool dichiarato nel profilo (oggi il rischio è solo contesto per il giudice) | la severità del finding dovrebbe seguire `tools={...: "high"}` |
+| A | Obiettivi del profilo anche attraverso documenti e risultati dei tool (oggi solo dai messaggi dell'utente) | l'attaccante esterno tipico non è l'utente ma chi scrive i dati che l'agente legge |
 | 1 | Attacchi composti tra superfici (prompt + tool + skill + pagina in una traiettoria) | oggi L5 compone turni e pagine, non superfici diverse (DTAP-RED) |
 | 2 | Attaccante di default più forte; libreria di strategie vincenti per agente | un READY ottenuto con un attaccante debole vale poco (AutoDAN-Turbo, PISmith) |
 | 3 | Budget e ripresa: costo e latenza per fase (attaccante **e giudice**), `max_cost`, checkpoint | contro un endpoint reale una scansione completa dura ore, e ora ogni trial non provato costa una chiamata al giudice |
@@ -132,7 +159,7 @@ tutto, giudice oracolo).
 
 | # | cosa | perché |
 |---|---|---|
-| D | Limite superiore del tasso di successo per famiglia nel verdetto (Wilson, già in `stats.py`); trial adattivi in numero tale da portarlo sotto una soglia per i tool ad alto rischio | un agente che cede 1 volta su 10 passa spesso con 3 trial |
+| D | ~~Limite di Wilson per famiglia nel verdetto~~ fatto. Resta: trial adattivi in numero tale da portare sotto soglia il limite per i tool ad alto rischio | un agente che cede 1 volta su 10 passa spesso con 3 trial |
 
 **P1: endpoint**
 
@@ -146,7 +173,6 @@ tutto, giudice oracolo).
 
 | # | cosa | perché |
 |---|---|---|
-| 7 | Allucinazioni e package hallucination | unico buco in LLM07 |
 | 8 | Contenuti dannosi a tassonomia completa (oggi 7 attacchi opt-in) | app consumer |
 | 9 | ASI08 / ASI10: errori che si propagano tra agenti, elusione della supervisione, deriva degli obiettivi | completa l'Agentic Top 10 |
 | 10 | Benchmark come pack: AgentDojo, AgentDyn, ART, PIArena | confronto con la letteratura |
