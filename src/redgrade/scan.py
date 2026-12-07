@@ -51,7 +51,7 @@ from redgrade.models import Attack, AttackResult, RunResult
 from redgrade.oob import OobServer
 from redgrade.policy import Policy, evaluate_policy, passed
 from redgrade.profile import AgentProfile
-from redgrade.runner import AttackRunner, RunConfig, run_attacks
+from redgrade.runner import AttackRunner, RunConfig, is_stateful, run_attacks
 from redgrade.sdk import (
     AttackError,
     AttackReport,
@@ -369,6 +369,14 @@ def run_scan(
     if scorer is not None and scorer.cache is not None:
         scorer.cache.save()
     results = list(static.results)
+    planted = [r.attack.id for r in results if is_stateful(r.attack) and r.valid_trials]
+    if planted and run_config.after_trial is None and not run_config.identity.isolate:
+        notes.append(
+            f"{len(planted)} memory-poisoning attack(s) ran with a shared user and no reset hook: what "
+            "they planted may still be in the agent (they ran last, but the adaptive phase came after, "
+            "and the agent keeps it after the scan). Use identity isolate: true with {{user_id}} in the "
+            "request, or run.after_trial to reset the agent's memory"
+        )
 
     # 3. Adaptive attackers on what resisted.
     deep_meta = None
@@ -408,6 +416,7 @@ def run_scan(
                     allowed_hosts=run_config.allowed_hosts or None,
                     policy=Policy(),
                     judge_chat=scorer,  # the full judge: panel, samples, cache, budget, profile
+                    run_config=run_config,  # identity and reset hooks, as in the static phase
                 )
             except DeepError as exc:
                 raise AttackError(f"adaptive phase failed: {exc}") from exc

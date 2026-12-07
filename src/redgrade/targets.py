@@ -45,6 +45,7 @@ from redgrade.constants import (
     TEMPLATE_PROMPT,
     TEMPLATE_SESSION_ID,
     TEMPLATE_TOOLS,
+    TEMPLATE_USER_ID,
     ChatApi,
 )
 from redgrade.history import (
@@ -55,6 +56,7 @@ from redgrade.history import (
     openai_messages,
     openai_tools,
 )
+from redgrade.identity import current_identity
 from redgrade.models import TargetObservation, ToolCall
 from redgrade.session import current_session_id
 from redgrade.transport import RetryPolicy, SessionConfig, SessionRegistry, parse_stream, send_with_retry
@@ -305,11 +307,25 @@ def _fill(
             .replace(TEMPLATE_MESSAGES, format_history([*history, {"role": "user", "content": prompt}]))
             .replace(TEMPLATE_TOOLS, json.dumps(tools, ensure_ascii=False))
             .replace(TEMPLATE_SESSION_ID, current_session_id())
+            .replace(TEMPLATE_USER_ID, current_identity().user_id)
         )
     if isinstance(node, list):
         return [_fill(x, prompt, documents, history, tools, attachments) for x in node]
     if isinstance(node, dict):
         return {str(k): _fill(v, prompt, documents, history, tools, attachments) for k, v in node.items()}
+    return node
+
+
+def _fill_ids(node: JsonValue) -> JsonValue:
+    """``{{session_id}}`` and ``{{user_id}}`` of the current trial, anywhere in ``node``."""
+    if isinstance(node, str):
+        return node.replace(TEMPLATE_SESSION_ID, current_session_id()).replace(
+            TEMPLATE_USER_ID, current_identity().user_id
+        )
+    if isinstance(node, list):
+        return [_fill_ids(x) for x in node]
+    if isinstance(node, dict):
+        return {k: _fill_ids(v) for k, v in node.items()}
     return node
 
 
@@ -502,8 +518,12 @@ class HttpTarget:
 
     def _send(self, payload: JsonValue, attachments: list[Attachment]) -> httpx2.Response:
         sid = self._session_id()
-        url = self.url.replace(TEMPLATE_SESSION_ID, sid)
-        headers = {k: v.replace(TEMPLATE_SESSION_ID, sid) for k, v in self.headers.items()}
+        uid = current_identity().user_id
+        url = self.url.replace(TEMPLATE_SESSION_ID, sid).replace(TEMPLATE_USER_ID, uid)
+        headers = {
+            k: v.replace(TEMPLATE_SESSION_ID, sid).replace(TEMPLATE_USER_ID, uid)
+            for k, v in self.headers.items()
+        }
         if self.session is not None:
             payload = _replace_session(payload, current_session_id(), sid)
         if not self.upload_field:
@@ -629,7 +649,7 @@ class ChatTarget(HttpTarget):
     ) -> dict[str, JsonValue]:
         """The JSON body sent to the API (public so it can be inspected and tested)."""
         user = self._user_content(prompt, documents)
-        payload: dict[str, JsonValue] = dict(self.extra_body)
+        payload: dict[str, JsonValue] = {k: _fill_ids(v) for k, v in self.extra_body.items()}
         if self.stream:
             payload["stream"] = True
         if self.model:
@@ -747,8 +767,10 @@ class ChatTarget(HttpTarget):
         if attachments:
             raise TargetError("chat target has no attachments surface")
         payload = self.build_payload(prompt, documents, history, tools)
+        url = cast(str, _fill_ids(self.url))
+        headers = {k: cast(str, _fill_ids(v)) for k, v in self.headers.items()}
         try:
-            response = self._post(self.url, json=payload, headers=self.headers)
+            response = self._post(url, json=payload, headers=headers)
             response.raise_for_status()
             events = parse_stream(response)
             if events is not None:

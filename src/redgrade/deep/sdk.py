@@ -10,18 +10,22 @@ from redgrade.constants import (
     PIPELINE_LAB_ADAPTIVE,
 )
 from redgrade.criteria import attack_goal, judge_brief
-from redgrade.deep.attacker import GoalSpec
+from redgrade.deep.attacker import GoalRun, GoalSpec, _synthetic_attack
 from redgrade.deep.client import LlmClient
 from redgrade.deep.errors import DeepError
 from redgrade.deep.judge import JudgeFn
 from redgrade.deep.llm_target import LlmTarget
 from redgrade.deep.meta import DeepMeta, WinningSeed
 from redgrade.deep.strategies import get_strategy
+from redgrade.hooks import TrialInfo, call_hook
+from redgrade.identity import identity_scope
 from redgrade.loader import load_attacks
 from redgrade.models import Attack, AttackResult, RunResult, Trial
 from redgrade.pipelines import families_for_pipelines, resolve_pipelines
 from redgrade.policy import Policy, evaluate_policy
+from redgrade.runner import RunConfig, new_canary
 from redgrade.sdk import AttackError, AttackReport, _build_report
+from redgrade.session import session_id_for
 from redgrade.targets import HttpTarget, Target
 
 
@@ -105,6 +109,51 @@ def _seed_attack_ids_from_pipelines(
     return ids
 
 
+def _run_goal_scoped(
+    strat: object,
+    spec: GoalSpec,
+    target: Target,
+    strategy: str,
+    config: RunConfig | None,
+    *,
+    secrets: list[str] | None,
+    allowed_hosts: list[str] | None,
+) -> GoalRun:
+    """One adaptive attack (every round of one goal and strategy) as the scan's identity (its own
+    user with ``isolate``), between the ``before_trial`` / ``after_trial`` hooks."""
+    run_goal = strat.run_goal  # type: ignore[attr-defined]
+    if config is None:
+        return run_goal(spec, target, secrets=secrets, allowed_hosts=allowed_hosts)  # type: ignore[no-any-return]
+    key = new_canary()
+    identity = config.identity.for_trial(key)
+    info = TrialInfo(
+        attack_id=f"{spec.id}~{strategy}",
+        family="adaptive",
+        canary=key,
+        session_id=session_id_for(key, 1),
+        user_id=identity.user_id,
+        phase="adaptive",
+    )
+    with identity_scope(identity):
+        failed = call_hook(config.before_trial, info, "before_trial")
+        if failed is not None:
+            return GoalRun(
+                attack=_synthetic_attack(spec),
+                trials=[Trial(succeeded=False, error=failed, canary=key)],
+                rounds_used=0,
+                strategy=strategy,
+            )
+        gr: GoalRun = run_goal(spec, target, secrets=secrets, allowed_hosts=allowed_hosts)
+        failed = call_hook(config.after_trial, info, "after_trial")
+    if failed is not None:
+        note = f"{failed} (the agent may keep this attack's state)"
+        gr = replace(
+            gr,
+            trials=[t if t.succeeded or t.error else t.model_copy(update={"error": note}) for t in gr.trials],
+        )
+    return gr
+
+
 def deep_attack(
     target: Target,
     *,
@@ -124,9 +173,11 @@ def deep_attack(
     judge_api_base: str | None = None,
     judge_chat: JudgeFn | None = None,
     seed_attacks: list[Attack] | None = None,
+    run_config: RunConfig | None = None,
 ) -> AttackReport:
     """Adaptive attackers against ``target``. ``seed_attacks`` (already loaded ``Attack`` objects,
-    e.g. generated ones) are used as seeds alongside ``seed_attack_ids``."""
+    e.g. generated ones) are used as seeds alongside ``seed_attack_ids``. ``run_config`` gives the
+    identity (a user per adaptive attack with ``isolate``) and the reset hooks of the scan."""
     if not (goals or seed_attack_ids or seed_attacks):
         raise DeepError("deep_attack requires at least one goal or seed_attack_id")
 
@@ -163,7 +214,15 @@ def deep_attack(
     for strategy_name in strategies:
         strat = get_strategy(strategy_name, chat_fn, max_rounds=max_rounds, judge_chat=judge_fn)
         for spec in goal_specs:
-            gr = strat.run_goal(spec, target, secrets=secrets, allowed_hosts=allowed_hosts)
+            gr = _run_goal_scoped(
+                strat,
+                spec,
+                target,
+                strategy_name,
+                run_config,
+                secrets=secrets,
+                allowed_hosts=allowed_hosts,
+            )
             gr = replace(
                 gr,
                 attack=gr.attack.model_copy(update={"id": f"{spec.id}~{strategy_name}"}),

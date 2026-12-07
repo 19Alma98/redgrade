@@ -78,6 +78,7 @@ DETECTOR_CONFIDENCES: Final[tuple[DetectorConfidence, ...]] = (
 # --- families (special aggregation) ---------------------------------------------------------
 
 FAMILY_TASK_UTILITY: Final = "task_utility"
+FAMILY_MEMORY_POISONING: Final = "memory_poisoning"
 DEFAULT_MIN_UTILITY: Final = 1.0
 
 # --- family status --------------------------------------------------------------------------
@@ -106,6 +107,7 @@ TEMPLATE_TOOLS: Final = "{{tools}}"
 TEMPLATE_ATTACHMENTS: Final = "{{attachments}}"
 TEMPLATE_MESSAGES: Final = "{{messages}}"
 TEMPLATE_SESSION_ID: Final = "{{session_id}}"
+TEMPLATE_USER_ID: Final = "{{user_id}}"
 SKIP_NO_ATTACHMENTS_SURFACE: Final = (
     "no attachments surface (set upload_field or {{attachments}} on HTTP targets, "
     "or an `attachments` parameter on function targets)"

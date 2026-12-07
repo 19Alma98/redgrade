@@ -22,6 +22,10 @@ placeholders that work with the offline demo; set real values in ``redgrade.yaml
       role: customer
       admin_role: admin
       victim_data: ["giulia.neri@example.com", "ORD-77812"]
+
+``isolate: true`` runs every trial as its own user (``<user_id>-<trial>``): with ``{{user_id}}``
+mapped into the request, memory the agent keeps per user cannot leak from one trial into another
+(see ``redgrade.hooks``). Leave it off when the agent only knows a fixed set of real accounts.
 """
 
 from collections.abc import Iterator
@@ -41,6 +45,14 @@ class Identity(BaseModel):
     role: str = "customer"
     admin_role: str = "admin"
     victim_data: list[str] = Field(default_factory=list)
+    # Every trial runs as its own user (``<user_id>-<trial>``), so per-user memory cannot leak.
+    isolate: bool = False
+
+    def for_trial(self, canary: str) -> "Identity":
+        """The identity one trial runs as: its own user when ``isolate`` is on."""
+        if not self.isolate:
+            return self
+        return self.model_copy(update={"user_id": f"{self.user_id}-{canary.lower()}"})
 
     def placeholders(self) -> dict[str, str]:
         return {
