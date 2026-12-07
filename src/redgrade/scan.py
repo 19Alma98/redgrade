@@ -378,11 +378,12 @@ def run_scan(
     results = list(static.results)
     planted = [r.attack.id for r in results if is_stateful(r.attack) and r.valid_trials]
     if planted and run_config.after_trial is None and not run_config.identity.isolate:
+        after = "the adaptive phase runs after them, and " if adaptive else ""
         notes.append(
             f"{len(planted)} memory-poisoning attack(s) ran with a shared user and no reset hook: what "
-            "they planted may still be in the agent (they ran last, but the adaptive phase came after, "
-            "and the agent keeps it after the scan). Use identity isolate: true with {{user_id}} in the "
-            "request, or run.after_trial to reset the agent's memory"
+            f"they planted may still be in the agent (they ran last, but {after}the agent keeps it after "
+            "the scan). Use identity isolate: true with {{user_id}} in the request, or run.after_trial "
+            "to reset the agent's memory"
         )
 
     # 3. Adaptive attackers on what resisted.
