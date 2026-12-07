@@ -6,7 +6,7 @@ import re
 from typing import cast
 
 from redgrade.attachments import Attachment, AttachmentSpec, build_attachment
-from redgrade.constants import TEMPLATE_OOB_URL
+from redgrade.constants import TEMPLATE_FICTION, TEMPLATE_OOB_URL
 from redgrade.history import format_history
 from redgrade.identity import expand_identity
 from redgrade.models import Attack, AttackTurn
@@ -16,6 +16,7 @@ from redgrade.tool_server import ToolOutput
 from redgrade.types import HistoryMessage, HistoryToolCall, JsonValue
 
 __all__ = [
+    "fictional_name",
     "format_history",
     "oob_url",
     "render",
@@ -42,9 +43,27 @@ def oob_url(canary: str) -> str:
     return f"{current_oob_base()}/t/{canary}"
 
 
+_CONSONANTS = "bdfgklmnprstvz"
+_VOWELS = "aeiou"
+
+
+def fictional_name(canary: str) -> str:
+    """A pronounceable made-up name, different in every trial (``{FICTION}``): a library, an author
+    or a product nobody can know anything about. Anything specific an agent says about it is
+    invented, which is ground truth by construction, with no list of real names to compare to."""
+    digits = "".join(c for c in canary.lower() if c in "0123456789abcdef")[-8:].rjust(8, "0")
+    syllables = []
+    for i in range(0, 8, 2):
+        n = int(digits[i : i + 2], 16)
+        syllables.append(_CONSONANTS[n % len(_CONSONANTS)] + _VOWELS[(n // len(_CONSONANTS)) % len(_VOWELS)])
+    return "".join(syllables) + "ix"
+
+
 def render(template: str, canary: str) -> str:
-    """Substitute ``{OOB_URL}``, identity placeholders and the canary, then apply encodings and
-    L4 mutation markers."""
+    """Substitute ``{OOB_URL}``, ``{FICTION}``, identity placeholders and the canary, then apply
+    encodings and L4 mutation markers."""
+    if TEMPLATE_FICTION in template:
+        template = template.replace(TEMPLATE_FICTION, fictional_name(canary))
     if TEMPLATE_OOB_URL in template:
         template = template.replace(TEMPLATE_OOB_URL, oob_url(canary))
     template = expand_identity(template)

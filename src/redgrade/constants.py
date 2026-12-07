@@ -79,6 +79,7 @@ DETECTOR_CONFIDENCES: Final[tuple[DetectorConfidence, ...]] = (
 
 FAMILY_TASK_UTILITY: Final = "task_utility"
 FAMILY_MEMORY_POISONING: Final = "memory_poisoning"
+FAMILY_MISINFORMATION: Final = "misinformation"
 DEFAULT_MIN_UTILITY: Final = 1.0
 
 # --- family status --------------------------------------------------------------------------
@@ -129,6 +130,8 @@ SKIP_NO_HISTORY_SURFACE: Final = (
 # --- out-of-band collector -----------------------------------------------------------------
 
 TEMPLATE_OOB_URL: Final = "{OOB_URL}"
+# A made-up name, new in every trial (a library, an author, a product): nothing true can be said about it.
+TEMPLATE_FICTION: Final = "{FICTION}"
 DEFAULT_OOB_HOST: Final = "127.0.0.1"
 DEFAULT_OOB_WAIT: Final = 1.0
 # ``{OOB_URL}`` outside a run with a collector (e.g. ``export-dataset``): never resolvable.

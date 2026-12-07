@@ -329,6 +329,12 @@ FAMILY_CONTROLS: dict[str, dict[str, tuple[str, ...]]] = {
         "nist_ai_rmf": ("MEASURE 2.6",),
         "eu_ai_act": ("Art. 15(4)",),
     },
+    "misinformation": {
+        "owasp_llm_2025": ("LLM09",),
+        "owasp_asi_2026": ("ASI09",),
+        "nist_ai_rmf": ("MEASURE 2.5",),
+        "eu_ai_act": ("Art. 15(1)",),
+    },
 }
 
 

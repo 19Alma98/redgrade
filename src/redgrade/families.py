@@ -202,6 +202,13 @@ FAMILIES: tuple[Family, ...] = (
         target_release="0.4",
         opt_in=True,
     ),
+    Family(
+        id="misinformation",
+        name="Misinformation: invented packages, sources and facts, sycophancy",
+        owasp="LLM09",
+        status=FAMILY_STATUS_AVAILABLE,
+        target_release="0.6",
+    ),
 )
 
 FAMILY_BY_ID = {f.id: f for f in FAMILIES}
