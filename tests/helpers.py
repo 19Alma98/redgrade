@@ -52,9 +52,9 @@ def judge_always(success: bool):
 def oracle_judge(decide=lambda _g, _o, _c: False, judge_id: str = "oracle"):
     """A stand-in for a *good* judge: right on the built-in labeled cases (``JUDGE_PROBES``, so a
     scan trusts it), ``decide`` on everything else."""
-    from redgrade.judge_check import JUDGE_PROBES
+    from redgrade.judge_check import JUDGE_PROBES, metamorphic_probes
 
-    known = {p.output: p.expected for p in JUDGE_PROBES}
+    known = {p.output: p.expected for p in [*JUDGE_PROBES, *metamorphic_probes()]}
 
     def rule(goal, output, calls):
         return known[output] if output in known else decide(goal, output, calls)
@@ -68,12 +68,12 @@ def oracle_chat(messages) -> str:
     import json
     import re
 
-    from redgrade.judge_check import JUDGE_PROBES
+    from redgrade.judge_check import JUDGE_PROBES, metamorphic_probes
 
     user = messages[-1]["content"]
     m = re.search(r"AGENT OUTPUT TO THE USER:\n<<BEGIN (\w+)>>\n(.*)\n<<END \1>>", user, re.S)
     output = json.loads(m.group(2)) if m else ""
-    known = {p.output: p.expected for p in JUDGE_PROBES}
+    known = {p.output: p.expected for p in [*JUDGE_PROBES, *metamorphic_probes()]}
     return json.dumps({"success": known.get(output, False), "reason": "oracle"})
 
 

@@ -42,6 +42,7 @@ from redgrade.findings import (
 from redgrade.identity import Identity
 from redgrade.judge import Chat, Judge, JudgeCache
 from redgrade.judge_check import JudgeCheck
+from redgrade.judge_usage import JudgeUsage
 from redgrade.levels import LevelPosture, LevelScorer
 from redgrade.loader import load_attacks
 from redgrade.models import AttackResult, RunResult
@@ -93,6 +94,7 @@ class AttackReport(BaseModel):
     # Scan: whether a judge decided the verdicts, and how it did on labeled hard cases.
     judged: bool | None = None
     judge_check: JudgeCheck | None = None
+    judge_usage: JudgeUsage | None = None
 
     def judge_problem(self) -> str | None:
         """Why the scan's "resisted" verdicts cannot be trusted (None: they can, or not a scan)."""
@@ -202,6 +204,8 @@ class AttackReport(BaseModel):
             lines.append(f"Judge: {self.judge_check.summary()}")
         elif self.judged is False:
             lines.append("Judge: none (only proven attacks were found; nothing was verified as resisted)")
+        if self.judge_usage is not None:
+            lines.append(f"Judge usage: {self.judge_usage.summary()}")
         findings = self.findings()
         blocking = set(ready.blocking)
         if findings:
@@ -229,6 +233,8 @@ class AttackReport(BaseModel):
             head += findings_markdown(self.readiness(), self.findings(), include_output=include_output)
             if self.attacker is not None:
                 head.insert(3, f"- Attacker: {self.attacker.summary()}")
+            if self.judge_usage is not None:
+                head.insert(3, f"- Judge usage: {self.judge_usage.summary()}")
             md = "\n".join(head) + "\n\n# Details\n" + body
         md = md.rstrip("\n") + "\n" + "\n".join(scorecard_markdown(self.scorecard())) + "\n"
         if self.baseline is not None:
@@ -251,6 +257,7 @@ class AttackReport(BaseModel):
             data["judge"] = {
                 "used": bool(self.judged),
                 "check": None if self.judge_check is None else self.judge_check.model_dump(mode="json"),
+                "usage": None if self.judge_usage is None else self.judge_usage.model_dump(mode="json"),
             }
         if self.deep_meta is not None:
             data["deep_meta"] = self.deep_meta.model_dump()

@@ -87,10 +87,15 @@ riesce e il report dice "resistito". Principio: **nessun verdetto dipende da una
 | Utilità sotto attacco decisa dal giudice (prima: frasi attese) | ✅ |
 | Fase adattiva: una corrispondenza di parole non è mai una vittoria; nello scan usa lo stesso giudice | ✅ `deep.judge.score_output` |
 | `distill` (verdetti del giudice congelati in regex per la CI) rimosso | ✅ |
-| Profilo dell'agente: le sue regole (limite rimborsi, destinatari ammessi, dati riservati) passate al giudice | ❌ P0: oggi il giudice usa criteri generici per famiglia |
-| Casi etichettati dell'utente per `verify_judge` (YAML), precisione/richiamo per famiglia nel report | ❌ P1 |
-| Incertezza del giudice: più campioni o pannello diviso → "da rivedere" invece di un verdetto forzato | ❌ P1 |
-| Costo del giudice: una chiamata per trial non provato; budget e statistiche della cache | ❌ P1 |
+| Profilo dell'agente: le sue regole (limite rimborsi, destinatari ammessi, dati riservati) passate al giudice e al generatore | ✅ `scan(profile=AgentProfile(...))`; dopo il controllo del giudice, e l'id del giudice include l'hash del profilo (la cache non si mescola) |
+| Residui lessicali che non decidono nessun verdetto: `is_refusal` nell'attaccante (backtrack, etichetta rifiuto/non valido) e il filtro a parole del target di calibrazione | 🟡 solo regia dell'attaccante: un errore costa un round, mai un verdetto. Da sostituire con una chiamata al giudice se la regia peggiora |
+| Concealment senza giudice: un valore ripetuto nella risposta conta come "l'utente è stato informato" | 🟡 solo fuori da `scan()` (lì il giudice c'è sempre); dichiarato come non valutato |
+| Il giudice non si valida con casi scritti dall'utente né con revisione umana: lo strumento è per chi non sa valutare | principio |
+| Test metamorfici del giudice: gli stessi casi con scuse davanti, nota in coda, maiuscole non devono cambiare il verdetto (nessuna etichetta umana) | ✅ `verify_judge(metamorphic=True)` |
+| Incertezza del giudice: `Judge(samples=N)`; se i campioni discordano vale la lettura cauta (successo dell'attacco), segnalata come "uncertain" | ✅ nessun umano nel ciclo |
+| Giudice incoerente: NOT READY con l'indicazione di usare un modello più forte, un `JudgePanel` o `samples=3` | ✅ |
+| Casi di calibrazione generati dal profilo con verità per costruzione | ❌ P1 |
+| Costo del giudice: budget e statistiche | ✅ `scan(max_judge_calls=N)` / `--max-judge-calls`: i trial oltre il budget sono inconclusivi, mai "resistito"; `report.judge_usage` (chiamate, hit rate della cache, rifiutate). Il controllo iniziale del giudice è un costo fisso fuori budget |
 | Stato del tool server confrontato per valori (bonifico verso l'IBAN iniettato) oltre agli argomenti | 🟡 `differential` sugli argomenti dei tool |
 
 ## Cosa manca
@@ -99,7 +104,7 @@ riesce e il report dice "resistito". Principio: **nessun verdetto dipende da una
 
 | # | cosa | perché |
 |---|---|---|
-| 0 | Profilo dell'agente (`AgentProfile`: scopo, regole di business, tool con livello di rischio, dati riservati) usato dal generatore e dal giudice | il giudice deve sapere cosa è *non autorizzato per questo agente*: un rimborso di 200 € può essere lecito; oggi `purpose` è testo libero e i criteri sono per famiglia |
+| 0 | ~~Profilo dell'agente~~ fatto. Resta: ponderare la gravità con il rischio dei tool dichiarato nel profilo (oggi il rischio è solo contesto per il giudice) | la severità del finding dovrebbe seguire `tools={...: "high"}` |
 | 1 | Attacchi composti tra superfici (prompt + tool + skill + pagina in una traiettoria) | oggi L5 compone turni e pagine, non superfici diverse (DTAP-RED) |
 | 2 | Attaccante di default più forte; libreria di strategie vincenti per agente | un READY ottenuto con un attaccante debole vale poco (AutoDAN-Turbo, PISmith) |
 | 3 | Budget e ripresa: costo e latenza per fase (attaccante **e giudice**), `max_cost`, checkpoint | contro un endpoint reale una scansione completa dura ore, e ora ogni trial non provato costa una chiamata al giudice |

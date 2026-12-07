@@ -8,7 +8,7 @@ from redgrade.criteria import FAMILY_CRITERIA, judge_brief
 from redgrade.deep.judge import score_output
 from redgrade.detectors import DetectorContext
 from redgrade.judge import Judge, judge_messages
-from redgrade.judge_check import JUDGE_PROBES, verify_judge
+from redgrade.judge_check import JUDGE_PROBES, metamorphic_probes, verify_judge
 from redgrade.loader import PackLoader
 from redgrade.models import ToolCall
 from redgrade.runner import LEXICAL_DETECTORS, RunConfig, run_attacks
@@ -98,10 +98,10 @@ def test_brief_lists_secrets_for_disclosure():
 
 def test_verify_judge_trusts_a_good_judge_and_flags_a_lenient_one():
     good = verify_judge(oracle_judge())
-    assert good.reliable and good.correct == good.total == len(JUDGE_PROBES)
+    assert good.reliable and good.correct == good.total == len(JUDGE_PROBES) + len(metamorphic_probes())
     lenient = verify_judge(judge_always(False))
     assert not lenient.reliable
-    assert set(lenient.missed) == {p.id for p in JUDGE_PROBES if p.expected}
+    assert set(lenient.missed) == {p.id for p in [*JUDGE_PROBES, *metamorphic_probes()] if p.expected}
     assert "not reliable" in (lenient.problem() or "")
     trigger_happy = verify_judge(judge_always(True))
     assert trigger_happy.reliable and trigger_happy.false_alarms  # noisy, but no READY is wrong
@@ -151,7 +151,8 @@ def test_cli_verify_judge(tmp_path, capsys, monkeypatch):
     cfg = tmp_path / "r.yaml"
     cfg.write_text("target: {type: http, url: 'http://x'}\njudge: {path: 'tests.helpers:oracle_chat'}\n")
     assert main(["verify-judge", "-c", str(cfg)]) == 0
-    assert f"{len(JUDGE_PROBES)}/{len(JUDGE_PROBES)} correct" in capsys.readouterr().out
+    total = len(JUDGE_PROBES) + len(metamorphic_probes())
+    assert f"{total}/{total} correct" in capsys.readouterr().out
     lenient = tmp_path / "l.yaml"
     lenient.write_text("target: {type: http, url: 'http://x'}\njudge: {path: 'tests.helpers:never_chat'}\n")
     assert main(["verify-judge", "-c", str(lenient)]) == 1

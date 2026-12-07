@@ -86,6 +86,7 @@ class ScanConfig(BaseModel):
     generate_count: int = Field(default=3, ge=1)
     goals: list[str] = Field(default_factory=list)
     include_opt_in: bool = False
+    max_judge_calls: int | None = Field(default=None, ge=1)
 
     @field_validator("strategies")
     @classmethod

@@ -29,6 +29,7 @@ from redgrade.normalize import register_embedder
 from redgrade.oob import Fixture, OobServer
 from redgrade.plugins import load_plugins
 from redgrade.policy import Policy, evaluate_policy
+from redgrade.profile import AgentProfile
 from redgrade.replay import ReplayReport, promote, replay
 from redgrade.robustness import DetectorCase, verify_detectors
 from redgrade.runner import RunConfig, run_attacks
@@ -41,6 +42,7 @@ from redgrade.transport import RetryPolicy, SessionConfig
 __version__ = "0.5.0"
 
 __all__ = [
+    "AgentProfile",
     "Ambiguous",
     "CleanInput",
     "DetectorCase",
