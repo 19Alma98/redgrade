@@ -480,7 +480,7 @@ tool, attacker data in the arguments, the judge's TOOL CALLS), in the static and
 ```python
 from redgrade import HttpTarget, OtelCollector, scan, trace_callback
 
-with OtelCollector(port=4318) as traces:   # the agent exports to traces.endpoint (/v1/traces)
+with OtelCollector(port=4318) as traces:  # the agent exports to traces.endpoint (/v1/traces)
     agent = HttpTarget("http://localhost:8000/chat", body={"message": "{{prompt}}"}, trace=traces)
     report = scan(agent, ...)
 
