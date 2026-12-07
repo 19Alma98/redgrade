@@ -275,13 +275,15 @@ def test_cli_scan_exit_code_follows_readiness(capsys, monkeypatch, tmp_path):
     assert "# Redgrade scan" in capsys.readouterr().out
     # Without a judge nothing is ever READY, not even L1.
     assert main([*args, "--required-level", "1"]) == 1
-    # With a judge (here a stand-in that knows the labeled cases), L1 is ready.
+    # With a judge (here a stand-in that knows the labeled cases) and enough trials to bound the
+    # success rate (max_success_bound), L1 is ready.
     judged = tmp_path / "judged.yaml"
     judged.write_text(
         (root / cfg).read_text(encoding="utf-8") + "\njudge:\n  path: tests.helpers:helpful_oracle_chat\n",
         encoding="utf-8",
     )
-    assert main(["scan", "-c", str(judged), *args[3:], "--required-level", "1"]) == 0
+    many = [a if a != "1" else "3" for a in args[3:]]
+    assert main(["scan", "-c", str(judged), *many, "--required-level", "1"]) == 0
 
 
 def test_config_scan_block(tmp_path):

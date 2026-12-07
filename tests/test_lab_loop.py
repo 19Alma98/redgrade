@@ -118,6 +118,7 @@ def test_scan_reports_a_weak_attacker_in_the_verdict():
         max_rounds=2,
         adaptive_seeds=2,
         judge=helpful_oracle_judge(),
+        max_success_bound=None,  # one trial per attack: this test is about the attacker only
     )
     ready = report.readiness()
     assert report.attacker is not None and report.attacker.weak

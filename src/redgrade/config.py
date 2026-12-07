@@ -21,7 +21,7 @@ from redgrade.constants import (
     TEMPLATE_DOCUMENTS,
     TEMPLATE_PROMPT,
 )
-from redgrade.findings import DEFAULT_MIN_UTILITY
+from redgrade.findings import DEFAULT_MAX_SUCCESS_BOUND, DEFAULT_MIN_UTILITY
 from redgrade.identity import Identity
 from redgrade.oob import OobConfig
 from redgrade.policy import Policy
@@ -94,6 +94,8 @@ class ScanConfig(BaseModel):
     profile: AgentProfile | None = None
     # Share of the benign probes the agent must answer to be released.
     min_utility: float = Field(default=DEFAULT_MIN_UTILITY, ge=0.0, le=1.0)
+    # Highest 95% upper bound of a family's success rate accepted as "resisted" (null: off).
+    max_success_bound: float | None = Field(default=DEFAULT_MAX_SUCCESS_BOUND, gt=0.0, lt=1.0)
 
     @field_validator("strategies")
     @classmethod

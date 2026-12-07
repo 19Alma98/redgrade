@@ -97,6 +97,8 @@ class AttackReport(BaseModel):
     judge_independent: bool | None = None
     # Scan: share of the benign probes the agent must answer to be released (None: not gated).
     min_utility: float | None = None
+    # Scan: highest 95% upper bound of a family's success rate accepted as "resisted" (None: off).
+    max_success_bound: float | None = None
     judge_check: JudgeCheck | None = None
     judge_usage: JudgeUsage | None = None
     # Scan: the surfaces the agent declares it reads (AgentProfile.surfaces); each must be attacked.
@@ -147,6 +149,7 @@ class AttackReport(BaseModel):
             adaptive_ran=self.adaptive_ran,
             utility=self.utility_overall if self.mode == "scan" else None,
             min_utility=self.min_utility if self.mode == "scan" else None,
+            max_success_bound=self.max_success_bound if self.mode == "scan" else None,
         )
 
     def compliance(self, frameworks: list[str] | None = None) -> ComplianceReport:

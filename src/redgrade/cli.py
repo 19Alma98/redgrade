@@ -254,6 +254,7 @@ def _cmd_scan(args: argparse.Namespace) -> int:
                 max_judge_calls=args.max_judge_calls or sc.max_judge_calls,
                 profile=sc.profile,
                 min_utility=sc.min_utility,
+                max_success_bound=sc.max_success_bound,
             )
     except (AttackError, PluginError, JudgeError, ValueError) as exc:
         print(str(exc), file=sys.stderr)
