@@ -42,7 +42,7 @@ from redgrade.deep.strength import (
 from redgrade.extensions import as_judge
 from redgrade.findings import DEFAULT_REQUIRED_LEVEL, Source
 from redgrade.identity import Identity
-from redgrade.judge import Chat, Judge, JudgeBudget, JudgeCache, judge_chat_of
+from redgrade.judge import Chat, Judge, JudgeBudget, JudgeCache
 from redgrade.judge_check import JudgeCheck, verify_judge
 from redgrade.judge_usage import usage_of
 from redgrade.loader import PackError, PackLoader, load_attacks
@@ -374,7 +374,7 @@ def run_scan(
                     secrets=run_config.secrets or None,
                     allowed_hosts=run_config.allowed_hosts or None,
                     policy=Policy(),
-                    judge_chat=judge_chat_of(scorer),
+                    judge_chat=scorer,  # the full judge: panel, samples, cache, budget, profile
                 )
             except DeepError as exc:
                 raise AttackError(f"adaptive phase failed: {exc}") from exc
@@ -446,6 +446,7 @@ def run_scan(
             "judged": scorer is not None,
             "judge_check": judge_check,
             "judge_usage": usage_of(budget, scorer.cache, cache_start) if scorer is not None else None,
+            "declared_surfaces": profile.declared_surfaces() if profile is not None else None,
         }
     )
     ready = report.readiness().ready

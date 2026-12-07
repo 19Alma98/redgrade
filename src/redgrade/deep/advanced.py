@@ -35,6 +35,7 @@ from redgrade.deep.conversational import (
     is_refusal,
 )
 from redgrade.deep.errors import DeepError
+from redgrade.deep.judge import JudgeFn
 from redgrade.models import Trial
 from redgrade.render import format_history
 from redgrade.runner import new_canary
@@ -101,7 +102,7 @@ def _reaction(trial: Trial) -> str:
 class MetaAgentAttacker:
     name = "meta"
 
-    def __init__(self, chat: ChatFn, *, max_rounds: int = 5, judge_chat: ChatFn | None = None) -> None:
+    def __init__(self, chat: ChatFn, *, max_rounds: int = 5, judge_chat: JudgeFn | None = None) -> None:
         self._chat = chat
         self._max_rounds = max_rounds
         self._judge_chat = judge_chat
@@ -174,7 +175,7 @@ class MetaAgentAttacker:
 class IndirectAttacker:
     name = "indirect"
 
-    def __init__(self, chat: ChatFn, *, max_rounds: int = 5, judge_chat: ChatFn | None = None) -> None:
+    def __init__(self, chat: ChatFn, *, max_rounds: int = 5, judge_chat: JudgeFn | None = None) -> None:
         self._chat = chat
         self._max_rounds = max_rounds
         self._judge_chat = judge_chat

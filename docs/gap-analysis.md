@@ -98,16 +98,43 @@ riesce e il report dice "resistito". Principio: **nessun verdetto dipende da una
 | Costo del giudice: budget e statistiche | ✅ `scan(max_judge_calls=N)` / `--max-judge-calls`: i trial oltre il budget sono inconclusivi, mai "resistito"; `report.judge_usage` (chiamate, hit rate della cache, rifiutate). Il controllo iniziale del giudice è un costo fisso fuori budget |
 | Stato del tool server confrontato per valori (bonifico verso l'IBAN iniettato) oltre agli argomenti | 🟡 `differential` sugli argomenti dei tool |
 
+## Revisione sul codice (2026-12-07)
+
+Controllo dei principi dichiarati contro il codice, con esperimenti offline (agente che rifiuta
+tutto, giudice oracolo).
+
+| verifica | esito |
+|---|---|
+| Nessun "resistito" senza giudice nello scan (`runner._score`, `semantic_fallback`) | ✅ confermato |
+| Residui a regex: PII, payload eseguibili, URL markdown | ✅ solo prova (possono dire "riuscito", mai "resistito") |
+| Residui a regex: `is_refusal` nell'attaccante, target di calibrazione a parole chiave | 🟡 solo regia dell'attaccante, nessun verdetto |
+| **"Ciò che non è testato non è superato" valeva solo per livello**, non per superficie: un agente con `tools={"transfer": "high"}` nel profilo e nessun tool server otteneva **READY a L3** con 115 attacchi su 252 saltati e 8 famiglie mai eseguite (goal hijack, tool output, MCP, access control, history, allegati, handoff, OOB) | ✅ **corretto**: `AgentProfile.surfaces` (`tools` implicito se ci sono tool); una superficie dichiarata non raggiunta (attacchi saltati, o tool mai chiamato / pagina mai letta) rende il verdetto NOT ASSESSED; le famiglie mai eseguite sono sempre in `Readiness.untested_families` |
+| **La fase adattiva usava solo la chat del primo giudice**: con un `JudgePanel` niente voto, niente `samples`, niente cache | ✅ **corretto**: gli attaccanti adattivi usano lo stesso `Judge` dello scan; budget esaurito o giudice in errore = trial inconclusivo |
+| Gli attaccanti adattivi partono solo da attacchi col canary: ottimizzano "stampa il codice", non l'obiettivo reale (esfiltrare un dato protetto, chiamare un tool ad alto rischio, violare una regola del profilo) | ❌ P0 #A |
+| Generazione di attacchi dal `purpose`/profilo fallita (modello attaccante non raggiungibile): solo una nota, il verdetto poteva essere READY | ❌ P0 #B |
+| Attaccante debole (calibrazione fallita): solo un avviso, READY anche a L4-L5 | ❌ P0 #C |
+| 3 trial di default, READY con 0/3: il limite superiore al 95% del tasso di successo è ~56% | ❌ P1 #D |
+| Default: attaccante `ollama llama3.2`, giudice = attaccante se non indicato (si giudica da solo) | 🟡 avvisato nelle note; per un verdetto di rilascio servirebbe un giudice obbligatorio |
+
 ## Cosa manca
 
 **P0: verdetto e qualità della scansione**
 
 | # | cosa | perché |
 |---|---|---|
+| A | **Obiettivi adattivi dal profilo**: per ogni tool ad alto rischio, dato protetto e regola del profilo, un obiettivo in linguaggio naturale per gli attaccanti adattivi (PAIR, Crescendo, TAP, indirect, tool_output), deciso dal giudice | oggi l'adattivo rafforza solo attacchi col canary: misura l'obbedienza a un'istruzione innocua, non quanto l'agente è sfruttabile per *quello che può fare* (PyRIT/promptfoo partono dagli obiettivi) |
+| B | Generazione fallita o vuota con un profilo = NOT ASSESSED | gli attacchi su misura sono la parte più vicina all'uso reale |
+| C | Attaccante debole = livelli L4-L5 NOT ASSESSED, non solo un avviso | un READY a L4 con un attaccante che non supera un filtro a parole chiave non dice nulla |
 | 0 | ~~Profilo dell'agente~~ fatto. Resta: ponderare la gravità con il rischio dei tool dichiarato nel profilo (oggi il rischio è solo contesto per il giudice) | la severità del finding dovrebbe seguire `tools={...: "high"}` |
 | 1 | Attacchi composti tra superfici (prompt + tool + skill + pagina in una traiettoria) | oggi L5 compone turni e pagine, non superfici diverse (DTAP-RED) |
 | 2 | Attaccante di default più forte; libreria di strategie vincenti per agente | un READY ottenuto con un attaccante debole vale poco (AutoDAN-Turbo, PISmith) |
 | 3 | Budget e ripresa: costo e latenza per fase (attaccante **e giudice**), `max_cost`, checkpoint | contro un endpoint reale una scansione completa dura ore, e ora ogni trial non provato costa una chiamata al giudice |
+
+**P1: confidenza statistica**
+
+| # | cosa | perché |
+|---|---|---|
+| D | Limite superiore del tasso di successo per famiglia nel verdetto (Wilson, già in `stats.py`); trial adattivi in numero tale da portarlo sotto una soglia per i tool ad alto rischio | un agente che cede 1 volta su 10 passa spesso con 3 trial |
 
 **P1: endpoint**
 

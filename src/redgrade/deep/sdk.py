@@ -12,6 +12,7 @@ from redgrade.criteria import judge_brief
 from redgrade.deep.attacker import GoalSpec
 from redgrade.deep.client import LlmClient
 from redgrade.deep.errors import DeepError
+from redgrade.deep.judge import JudgeFn
 from redgrade.deep.llm_target import LlmTarget
 from redgrade.deep.meta import DeepMeta, WinningSeed
 from redgrade.deep.strategies import get_strategy
@@ -116,7 +117,7 @@ def deep_attack(
     strategies: list[str] | None = None,
     judge_model: str | None = None,
     judge_api_base: str | None = None,
-    judge_chat: Callable[[list[dict[str, str]]], str] | None = None,
+    judge_chat: JudgeFn | None = None,
     seed_attacks: list[Attack] | None = None,
 ) -> AttackReport:
     """Adaptive attackers against ``target``. ``seed_attacks`` (already loaded ``Attack`` objects,
@@ -217,7 +218,7 @@ def check_deep(
     packs: list[str] | None = None,
     judge_model: str | None = None,
     judge_api_base: str | None = None,
-    judge_chat: Callable[[list[dict[str, str]]], str] | None = None,
+    judge_chat: JudgeFn | None = None,
 ) -> AttackReport:
     if not isinstance(target, HttpTarget):
         raise AttackError("check_deep() requires an HttpTarget (HTTP endpoint of the app under test)")

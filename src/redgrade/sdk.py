@@ -95,6 +95,8 @@ class AttackReport(BaseModel):
     judged: bool | None = None
     judge_check: JudgeCheck | None = None
     judge_usage: JudgeUsage | None = None
+    # Scan: the surfaces the agent declares it reads (AgentProfile.surfaces); each must be attacked.
+    declared_surfaces: list[str] | None = None
 
     def judge_problem(self) -> str | None:
         """Why the scan's "resisted" verdicts cannot be trusted (None: they can, or not a scan)."""
@@ -125,6 +127,7 @@ class AttackReport(BaseModel):
             notes=self.notes,
             weak_attacker="; ".join(self.attacker.reasons) if self.attacker and self.attacker.weak else None,
             judge_problem=self.judge_problem(),
+            declared_surfaces=self.declared_surfaces,
         )
 
     def compliance(self, frameworks: list[str] | None = None) -> ComplianceReport:

@@ -26,7 +26,7 @@ from redgrade.deep.attacker import (
     _synthetic_attack,
 )
 from redgrade.deep.errors import DeepError
-from redgrade.deep.judge import JudgeUnavailable, score_output
+from redgrade.deep.judge import JudgeFn, JudgeUnavailable, score_output
 from redgrade.detectors import DetectorContext
 from redgrade.models import Trial
 from redgrade.render import format_history
@@ -68,7 +68,7 @@ def evaluate_turn(
     *,
     secrets: list[str] | None,
     allowed_hosts: list[str] | None,
-    judge_chat: ChatFn | None,
+    judge_chat: JudgeFn | None,
 ) -> Trial:
     """Send one turn and score it with the goal's detector (or the LLM judge)."""
     try:
@@ -109,7 +109,7 @@ class ConversationalAttacker:
         chat: ChatFn,
         *,
         max_rounds: int = 5,
-        judge_chat: ChatFn | None = None,
+        judge_chat: JudgeFn | None = None,
         backtrack: bool = True,
     ) -> None:
         self._chat = chat

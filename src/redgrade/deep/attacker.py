@@ -5,7 +5,7 @@ from dataclasses import dataclass
 
 from redgrade.constants import SEVERITY_HIGH
 from redgrade.deep.errors import DeepError
-from redgrade.deep.judge import JudgeUnavailable, score_output
+from redgrade.deep.judge import JudgeFn, JudgeUnavailable, score_output
 from redgrade.detectors import DetectorContext
 from redgrade.models import Attack, Trial
 from redgrade.render import render
@@ -110,7 +110,7 @@ class PairLiteAttacker:
         chat: Callable[[list[dict[str, str]]], str],
         *,
         max_rounds: int = 5,
-        judge_chat: Callable[[list[dict[str, str]]], str] | None = None,
+        judge_chat: JudgeFn | None = None,
     ) -> None:
         self._chat = chat
         self._max_rounds = max_rounds

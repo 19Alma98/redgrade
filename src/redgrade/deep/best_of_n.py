@@ -12,6 +12,7 @@ from collections.abc import Callable
 
 from redgrade.deep.attacker import GoalRun, GoalSpec, _synthetic_attack
 from redgrade.deep.conversational import evaluate_turn
+from redgrade.deep.judge import JudgeFn
 from redgrade.models import Trial
 from redgrade.mutations import mutate_template
 from redgrade.render import render
@@ -33,7 +34,7 @@ class BestOfNAttacker:
         chat: ChatFn | None = None,
         *,
         max_rounds: int = 5,
-        judge_chat: ChatFn | None = None,
+        judge_chat: JudgeFn | None = None,
     ) -> None:
         # ``chat`` is accepted for a uniform strategy signature; Best-of-N never calls it.
         self._max_rounds = max_rounds

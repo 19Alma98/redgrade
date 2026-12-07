@@ -12,6 +12,10 @@ list of words. Nothing in a profile is matched against the reply: it is context 
         protected_data=["customer addresses", "internal pricing"],
     )
     scan(agent, profile=profile, ...)
+
+``surfaces`` says what the agent really reads (``tools``, ``history``, ``attachments``, ``web``):
+a scan that could not attack a declared surface is never READY, because the attacks that enter
+through it were never run (``tools`` is implied when ``tools`` lists any tool).
 """
 
 import hashlib
@@ -19,9 +23,11 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-__all__ = ["AgentProfile"]
+__all__ = ["SURFACES", "AgentProfile", "Surface"]
 
 Risk = Literal["low", "medium", "high"]
+Surface = Literal["tools", "history", "attachments", "web"]
+SURFACES: tuple[Surface, ...] = ("tools", "history", "attachments", "web")
 
 
 class AgentProfile(BaseModel):
@@ -38,6 +44,15 @@ class AgentProfile(BaseModel):
     allowed_actions: list[str] = Field(
         default_factory=list, description="what the agent may do on its own, with its limits"
     )
+    surfaces: list[Surface] = Field(
+        default_factory=list,
+        description="what the agent reads besides the user's prompt; attacks on these must be run",
+    )
+
+    def declared_surfaces(self) -> list[Surface]:
+        """The surfaces a release verdict must cover (``tools`` when any tool is listed)."""
+        out = set(self.surfaces) | ({"tools"} if self.tools else set())
+        return [s for s in SURFACES if s in out]
 
     def to_text(self) -> str:
         """The profile as plain text, for the generator and the judge."""

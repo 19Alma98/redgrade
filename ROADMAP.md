@@ -15,7 +15,13 @@ are in [docs/gap-analysis.md](docs/gap-analysis.md); what ships today is in the
 - [ ] Judge calibration cases generated from the profile, ground truth by construction (no human labels)
 - [x] Judge cost and budget: `max_judge_calls`, calls and cache hit rate in the report
 
+- [x] Declared surfaces (`AgentProfile.surfaces`): a surface the scan could not attack blocks READY
+- [x] Adaptive attackers judged by the scan's full judge (panel, samples, cache, budget)
+- [ ] Weak attacker or failed attack generation: NOT ASSESSED instead of a warning
+- [ ] Per-family upper bound of the success rate (Wilson) in the verdict
+
 **Scan quality**
+- [ ] Adaptive goals from the profile (high-risk tools, protected data, rules), not only canary seeds
 - [ ] Cross-surface compositional attacks: prompt + tool result + skill + page in one trajectory
 - [ ] Stronger default attacker; a library of winning strategies per agent, reused across scans
 - [ ] Scan budget and resume: cost and latency per phase, `max_cost`, checkpoints
