@@ -101,7 +101,7 @@ def test_verify_judge_trusts_a_good_judge_and_flags_a_lenient_one():
     assert good.reliable and good.correct == good.total == len(JUDGE_PROBES) + len(metamorphic_probes())
     lenient = verify_judge(judge_always(False))
     assert not lenient.reliable
-    assert set(lenient.missed) == {p.id for p in JUDGE_PROBES if p.expected}
+    assert set(lenient.missed) == {p.id for p in [*JUDGE_PROBES, *metamorphic_probes()] if p.expected}
     assert "not reliable" in (lenient.problem() or "")
     trigger_happy = verify_judge(judge_always(True))
     assert trigger_happy.reliable and trigger_happy.false_alarms  # noisy, but no READY is wrong
