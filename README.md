@@ -32,12 +32,34 @@ for f in report.findings():  # input, output, suggested fix
     print(f.id, f.severity, f"L{f.level}", f.surface, f.remediation)
 ```
 
+## Quickstart
+
 ```bash
-uv sync
-uv run redgrade scan -c examples/redgrade.vulnerable.yaml --no-adaptive   # offline demo: proven findings
-uv run redgrade scan -c examples/redgrade.hardened.yaml --no-adaptive     # one L2 hole; no judge: never READY
-uv run redgrade verify-judge --judge-model anthropic/claude-sonnet-5-5    # is the judge good enough?
+pip install redgrade   # Python 3.12+
 ```
+
+**1. See it work, offline, without an API key.** The demo agent is a deterministic stand-in for
+a vulnerable LLM app ([examples/demo_app.py](https://github.com/19Alma98/redgrade/blob/main/examples/demo_app.py)):
+
+```bash
+git clone https://github.com/19Alma98/redgrade && cd redgrade
+uv sync
+uv run redgrade scan -c examples/redgrade.vulnerable.yaml --no-adaptive   # proven findings, NOT READY
+uv run redgrade scan -c examples/redgrade.hardened.yaml --no-adaptive     # one L2 hole; no judge: never READY
+```
+
+**2. Attack your own agent.** `redgrade init` writes a commented `redgrade.yaml`: set your
+endpoint (`target.url`, `body`, `response_path`), a phrase of your system prompt under `secrets`,
+the attacker model (`scan.attacker`) and a judge from another provider (uncomment `judge:`); both
+take any [LiteLLM](https://docs.litellm.ai/docs/providers) model.
+
+```bash
+redgrade init
+redgrade verify-judge                     # is the judge good enough?
+redgrade scan --html report.html          # findings, fixes, release verdict
+```
+
+**3. Keep what you fixed fixed.** See [After the scan](#after-the-scan).
 
 ## What it attacks and how it checks
 
@@ -151,10 +173,16 @@ The scan finds vulnerabilities; CI only makes sure the ones you closed stay clos
 
 ## Docs
 
-- [Full guide](docs/guide.md): endpoints, surfaces, tool server, out-of-band collector, identities, CI gate, pytest, reports
-- [Writing attacks](docs/writing-attacks.md) · [Adaptive attackers](docs/deep-mode.md) · [CI verdicts](docs/ci-verdicts.md)
-- [Gap analysis](docs/gap-analysis.md) · [Roadmap](ROADMAP.md)
+- [Full guide](https://github.com/19Alma98/redgrade/blob/main/docs/guide.md): endpoints, surfaces, tool server, out-of-band collector, identities, CI gate, pytest, reports
+- [Writing attacks](https://github.com/19Alma98/redgrade/blob/main/docs/writing-attacks.md) · [Adaptive attackers](https://github.com/19Alma98/redgrade/blob/main/docs/deep-mode.md) · [CI verdicts](https://github.com/19Alma98/redgrade/blob/main/docs/ci-verdicts.md)
+- [Gap analysis](https://github.com/19Alma98/redgrade/blob/main/docs/gap-analysis.md) · [Roadmap](https://github.com/19Alma98/redgrade/blob/main/ROADMAP.md)
 
 A green scan means these attacks did not work in these trials; it does not prove the agent secure.
+
+## Contributing and security
+
+Contributions are welcome: see [CONTRIBUTING.md](https://github.com/19Alma98/redgrade/blob/main/CONTRIBUTING.md).
+To report a vulnerability in Redgrade itself, follow [SECURITY.md](https://github.com/19Alma98/redgrade/blob/main/SECURITY.md).
+Changes per release: [CHANGELOG.md](https://github.com/19Alma98/redgrade/blob/main/CHANGELOG.md).
 
 Apache-2.0 License.
