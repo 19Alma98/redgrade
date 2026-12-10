@@ -1,11 +1,12 @@
 name: Release
 
-# Push a tag like v0.5.0 on main: the package is tested, built, published to PyPI with
-# trusted publishing (no token stored in GitHub) and attached to a GitHub release.
+# Publish a GitHub release with a tag like v0.5.0 (Releases > Draft a new release): the package is
+# tested, built, published to PyPI with trusted publishing (no token stored in GitHub) and its files
+# are attached to that release.
 
 on:
-  push:
-    tags: ["v*"]
+  release:
+    types: [published]
 
 jobs:
   build:
@@ -49,21 +50,17 @@ jobs:
           path: dist/
       - uses: pypa/gh-action-pypi-publish@release/v1
 
-  github-release:
+  release-files:
     needs: pypi
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           name: dist
           path: dist/
-      - name: Create the release with the notes from CHANGELOG.md
+      - name: Attach the wheel and sdist to the release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          version="${GITHUB_REF_NAME#v}"
-          awk -v v="$version" '$0 ~ "^## \\[" v "\\]" {on=1; next} /^(## )?\[/ {on=0} on' CHANGELOG.md > notes.md
-          gh release create "$GITHUB_REF_NAME" dist/* --title "$GITHUB_REF_NAME" --notes-file notes.md
+        run: gh release upload "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --clobber
