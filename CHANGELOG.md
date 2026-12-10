@@ -6,6 +6,11 @@ the API).
 
 ## [Unreleased]
 
+### Added
+- `examples/agents`: a customer-support agent with real tools (refund, email, fetch, inbox,
+  knowledge base), in LangGraph and in deepagents on a local Ollama model, with scan configs
+  that attack it through every surface (tool server, out-of-band server, files, history).
+
 ## [0.5.0] - 2026-12-10
 
 First release published on PyPI.
