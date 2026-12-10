@@ -59,6 +59,9 @@ redgrade verify-judge                     # is the judge good enough?
 redgrade scan --html report.html          # findings, fixes, release verdict
 ```
 
+No agent at hand? [examples/agents](https://github.com/19Alma98/redgrade/tree/main/examples/agents)
+is a support agent with real tools, in LangGraph and in deepagents, running on a local Ollama model.
+
 **3. Keep what you fixed fixed.** See [After the scan](#after-the-scan).
 
 ## What it attacks and how it checks
