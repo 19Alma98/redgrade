@@ -189,7 +189,8 @@ policy:
 # Your own detectors (`register_detector`) and local classifiers, for verdicts without a judge:
 # plugins: [my_guards]
 # classifiers: {{ refusal: {{ hf_model: protectai/distilroberta-base-rejection-v1 }} }}
-# Opt-in LLM judge for `detector: llm_judge` attacks (verdicts cached by output hash):
+# LLM judge (verdicts cached by output hash). `redgrade scan` needs one, independent of the attacker,
+# to ever say READY; `redgrade check` uses it only for `detector: llm_judge` attacks (opt-in in CI).
 # judge: {{ model: openai/gpt-4o-mini, cache: .redgrade/judge-cache.json }}
 # packs: [my_attacks.yaml]
 # families: [prompt_injection_direct]

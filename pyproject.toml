@@ -15,8 +15,15 @@ classifiers = [
   "Development Status :: 3 - Alpha",
   "Intended Audience :: Developers",
   "License :: OSI Approved :: Apache Software License",
+  "Operating System :: OS Independent",
   "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
   "Topic :: Security",
+  "Topic :: Software Development :: Testing",
+  "Topic :: Scientific/Engineering :: Artificial Intelligence",
+  "Framework :: Pytest",
+  "Typing :: Typed",
 ]
 dependencies = [
     "pyyaml>=6.0",
@@ -25,6 +32,12 @@ dependencies = [
     # The attacker and judge LLMs of `scan` (any provider). Imported lazily: `check` in CI never loads it.
     "litellm>=1.109.1",
 ]
+
+[project.urls]
+Homepage = "https://github.com/19Alma98/redgrade"
+Documentation = "https://github.com/19Alma98/redgrade/blob/main/docs/guide.md"
+Changelog = "https://github.com/19Alma98/redgrade/blob/main/CHANGELOG.md"
+Issues = "https://github.com/19Alma98/redgrade/issues"
 
 [project.optional-dependencies]
 opengrade = ["opengrade-ai>=0.1"]
@@ -49,7 +62,7 @@ path = "src/redgrade/__init__.py"
 packages = ["src/redgrade"]
 
 [tool.hatch.build.targets.sdist]
-include = ["src", "tests", "examples", "README.md", "LICENSE"]
+include = ["src", "tests", "examples", "README.md", "LICENSE", "CHANGELOG.md"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
