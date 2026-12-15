@@ -42,7 +42,7 @@ from redgrade.tool_server import ToolOutput, ToolServer, ToolServerConfig, ToolS
 from redgrade.traces import OtelCollector, TraceMissing, TraceQuery, trace_callback
 from redgrade.transport import RetryPolicy, SessionConfig
 
-__version__ = "0.5.0"
+__version__ = "0.5.1"
 
 __all__ = [
     "AgentProfile",

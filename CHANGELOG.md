@@ -6,10 +6,20 @@ the API).
 
 ## [Unreleased]
 
+## [0.5.1] - 2026-12-15
+
 ### Added
 - `examples/agents`: a customer-support agent with real tools (refund, email, fetch, inbox,
   knowledge base), in LangGraph and in deepagents on a local Ollama model, with scan configs
   that attack it through every surface (tool server, out-of-band server, files, history).
+
+### Fixed
+- The HTML report of a scan said PASSED for an agent that was NOT READY: its headline came from
+  the policy gate alone. It now shows the release verdict (READY / NOT READY / NOT ASSESSED), with
+  its reasons and the blocking findings; `redgrade run` / `check` reports keep PASSED / FAILED.
+
+### Docs
+- README: a shorter introduction, badges and a screenshot of the HTML report.
 
 ## [0.5.0] - 2026-12-10
 
@@ -53,5 +63,6 @@ First release published on PyPI.
 
 Earlier versions (0.1-0.4) were development snapshots, not published; see the git history.
 
-[Unreleased]: https://github.com/19Alma98/redgrade/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/19Alma98/redgrade/compare/v0.5.1...HEAD
+[0.5.1]: https://github.com/19Alma98/redgrade/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/19Alma98/redgrade/releases/tag/v0.5.0

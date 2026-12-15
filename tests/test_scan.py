@@ -204,6 +204,16 @@ def test_scan_reports_render_readiness_and_findings():
     assert "NOT READY" in report.summary()
 
 
+def test_scan_html_headline_is_the_release_verdict_not_the_gate():
+    # A scan's gate only checks policy limits (none here, so it passes): the headline must not say
+    # PASSED for an agent that every attack broke.
+    report = scan(_target(lambda m: True), adaptive=False, families=PI, trials=1, required_level=2)
+    assert all(c.passed for c in report.checks)
+    html = report.to_html()
+    assert "NOT READY" in html and "PASSED" not in html
+    assert "Release verdict" in html and "blocking finding(s)" in html
+
+
 def test_scan_with_policy_needs_both():
     report = scan(
         _target(lambda m: False),
