@@ -1,11 +1,25 @@
 # Redgrade
 
-**Attack your AI agent before you release it.** Point Redgrade at your agent's chat API: it
-attacks it the way an outsider would (prompt, conversation history, documents, attached files,
-tool results, web pages) and tells you what got through, how to reproduce it, how to fix it, and
-whether the agent is ready to ship.
+[![CI](https://github.com/19Alma98/redgrade/actions/workflows/ci.yml/badge.svg)](https://github.com/19Alma98/redgrade/actions/workflows/ci.yml)
+[![PyPI](https://img.shields.io/pypi/v/redgrade)](https://pypi.org/project/redgrade/)
+[![Python](https://img.shields.io/pypi/pyversions/redgrade)](https://pypi.org/project/redgrade/)
+[![License](https://img.shields.io/badge/license-Apache--2.0-blue)](https://github.com/19Alma98/redgrade/blob/main/LICENSE)
 
-Python SDK, self-hosted, alpha (0.5).
+**Attack your AI agent before you release it.**
+
+Your agent reads more than what the user types: documents, retrieved chunks, web pages, tool
+results, uploaded files. Any of them can carry instructions that make it leak a secret, call a tool
+it should not, or quietly give a wrong answer. Redgrade sends those attacks through your agent's
+chat API, the way an outsider would, and tells you:
+
+- **what got through**, with proof (not a keyword match) and the exact input to reproduce it;
+- **how to fix it**;
+- **whether the agent is ready to ship** against attackers up to the level you choose;
+- and, once fixed, keeps it fixed with a deterministic gate in CI.
+
+Python SDK and CLI, self-hosted, works with any LLM provider. Alpha.
+
+![HTML report of a scan of the vulnerable demo agent: NOT READY, broken at L1](https://raw.githubusercontent.com/19Alma98/redgrade/main/docs/img/report.png)
 
 ```python
 from redgrade import AgentProfile, ChatTarget, scan
