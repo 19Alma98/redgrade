@@ -5,6 +5,7 @@ from html import escape
 from redgrade.baseline import BaselineComparison, bad_count
 from redgrade.compliance import build_compliance
 from redgrade.constants import PI_LEVEL_WEIGHTS, SEVERITIES
+from redgrade.findings import Readiness
 from redgrade.formats._common import finding_message, findings
 from redgrade.levels import LevelScorer, level_label
 from redgrade.models import RunResult
@@ -168,13 +169,30 @@ def to_html(
     include_output: bool = False,
     title: str = "Redgrade report",
     max_asr_by_level: dict[int, float] | None = None,
+    readiness: Readiness | None = None,
 ) -> str:
-    ok = passed(checks)
+    """HTML report. With ``readiness`` (a scan) the headline is the release verdict, not the gate:
+    a scan's gate checks only the policy limits, and passing them does not make the agent ready."""
+    if readiness is not None:
+        ok = readiness.ready
+        label = readiness.outcome.upper().replace("_", " ")
+    else:
+        ok = passed(checks)
+        label = "PASSED" if ok else "FAILED"
     parts = [
-        f"<h1>{escape(title)} "
-        f'<span class="badge {"pass" if ok else "fail"}">{"PASSED" if ok else "FAILED"}</span></h1>',
+        f'<h1>{escape(title)} <span class="badge {"pass" if ok else "fail"}">{label}</span></h1>',
         f'<p class="muted">redgrade {escape(version)} &middot; {len(run.executed)} attacks executed '
         f"&times; {run.trials_per_attack} trials &middot; {len(run.skipped)} skipped</p>",
+    ]
+    if readiness is not None:
+        parts += ["<h2>Release verdict</h2>", f"<p><strong>{escape(readiness.verdict)}</strong></p>"]
+        if readiness.blocking:
+            parts.append(
+                f"<p>{len(readiness.blocking)} blocking finding(s): "
+                f"{escape(', '.join(readiness.blocking[:20]))}"
+                f"{' …' if len(readiness.blocking) > 20 else ''}</p>"
+            )
+    parts += [
         "<h2>Gate</h2>",
         _gate(checks),
         "<h2>Security level</h2>",

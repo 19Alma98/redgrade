@@ -336,6 +336,7 @@ class AttackReport(BaseModel):
             comparison=self.baseline,
             include_output=include_output,
             max_asr_by_level=self.policy.max_asr_by_level or None,
+            readiness=self.readiness() if self.mode == "scan" else None,
         )
 
     def to_baseline(self) -> Baseline:
