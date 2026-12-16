@@ -22,9 +22,10 @@ from redgrade.judge import Chat, Judge
 from redgrade.loader import PackError, PackLoader
 from redgrade.models import Attack, AttackResult
 from redgrade.oob import OobServer
+from redgrade.options import ToolServerArg
 from redgrade.packio import read_pack, write_pack
 from redgrade.runner import RunConfig, run_attacks
-from redgrade.sdk import AttackError, AttackReport, ToolServerArg, oob_collector, tool_collector
+from redgrade.sdk import AttackError, AttackReport, oob_collector, tool_collector
 from redgrade.targets import Target
 from redgrade.types import JsonValue
 

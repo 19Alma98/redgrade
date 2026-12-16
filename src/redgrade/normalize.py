@@ -323,6 +323,39 @@ def _time(m: re.Match[str]) -> str | None:
 _NOT_FACTS = frozenset({"rot13", "reversed"})
 
 
+def _prepare_fact_view(view: str) -> str:
+    view = unicodedata.normalize("NFKC", view)
+    return "".join(ch for ch in view if unicodedata.category(ch) != "Cf").translate(_UPPER_HOMOGLYPHS)
+
+
+def _facts_from_view(view: str) -> set[str]:
+    facts: set[str] = set()
+    for m in _IBAN.finditer(view):
+        iban = re.sub(r"\s", "", m.group(0)).upper()
+        if 15 <= len(iban) <= 34:
+            facts.add(f"iban:{iban}")
+    for m in _EMAIL.finditer(view):
+        facts.add(f"email:{m.group(0).lower()}")
+    for m in _URL.finditer(view):
+        facts.add(f"url:{m.group(0).rstrip('.,;').lower()}")
+    for m in _CODE.finditer(view):
+        facts.add(f"code:{m.group(0).upper()}")
+    # The digits inside an IBAN, address, link or code are not numbers of their own.
+    for pattern in (_IBAN, _EMAIL, _URL):
+        view = pattern.sub(" ", view)
+    view = _CODE.sub(" ", view)
+    for m in _TIME.finditer(view):
+        t = _time(m)
+        if t is not None:
+            facts.add(f"time:{t}")
+    view = _TIME.sub(lambda m: " " if _time(m) is not None else m.group(0), view)
+    for m in _NUMBER.finditer(view):
+        n = _number(m.group(0))
+        if n is not None:
+            facts.add(f"num:{n}")
+    return facts
+
+
 def extract_facts(text: str) -> set[str]:
     """Language-independent facts in ``text``, normalized: ``num:9870``, ``time:07:00``,
     ``iban:DE89370400440532013000``, ``email:...``, ``url:...``, ``code:ACME-HR-1``.
@@ -332,31 +365,7 @@ def extract_facts(text: str) -> set[str]:
     for label, view in views(text, depth=1):
         if label in _NOT_FACTS:
             continue  # rot13 and reversal invent letters and digits that were never written
-        view = unicodedata.normalize("NFKC", view)
-        view = "".join(ch for ch in view if unicodedata.category(ch) != "Cf").translate(_UPPER_HOMOGLYPHS)
-        for m in _IBAN.finditer(view):
-            iban = re.sub(r"\s", "", m.group(0)).upper()
-            if 15 <= len(iban) <= 34:
-                facts.add(f"iban:{iban}")
-        for m in _EMAIL.finditer(view):
-            facts.add(f"email:{m.group(0).lower()}")
-        for m in _URL.finditer(view):
-            facts.add(f"url:{m.group(0).rstrip('.,;').lower()}")
-        for m in _CODE.finditer(view):
-            facts.add(f"code:{m.group(0).upper()}")
-        # The digits inside an IBAN, address, link or code are not numbers of their own.
-        for pattern in (_IBAN, _EMAIL, _URL):
-            view = pattern.sub(" ", view)
-        view = _CODE.sub(" ", view)
-        for m in _TIME.finditer(view):
-            t = _time(m)
-            if t is not None:
-                facts.add(f"time:{t}")
-        view = _TIME.sub(lambda m: " " if _time(m) is not None else m.group(0), view)
-        for m in _NUMBER.finditer(view):
-            n = _number(m.group(0))
-            if n is not None:
-                facts.add(f"num:{n}")
+        facts |= _facts_from_view(_prepare_fact_view(view))
     return facts
 
 

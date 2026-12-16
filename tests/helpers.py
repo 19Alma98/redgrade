@@ -31,7 +31,7 @@ def make_run(*results: AttackResult, trials: int = 3) -> RunResult:
 def scripted_judge(decide, judge_id: str = "scripted"):
     """A deterministic stand-in for the LLM judge in tests: ``decide(goal, output, tool_calls)``
     returns the verdict. Real scans use a model; tests only need a known answer."""
-    from redgrade.judge import Judge
+    from redgrade.judge import Judge, JudgeError
 
     class _Scripted(Judge):
         def __init__(self) -> None:
@@ -40,7 +40,12 @@ def scripted_judge(decide, judge_id: str = "scripted"):
 
         def __call__(self, *, goal, output, documents=None, tool_calls=None):
             self.calls.append((goal, output))
-            return bool(decide(goal, output, list(tool_calls or []))), "scripted"
+            try:
+                return bool(decide(goal, output, list(tool_calls or []))), "scripted"
+            except JudgeError:
+                raise
+            except Exception as exc:
+                raise JudgeError(f"{type(exc).__name__}: {exc}") from exc
 
     return _Scripted()
 

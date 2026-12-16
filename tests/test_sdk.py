@@ -6,8 +6,12 @@ from pathlib import Path
 import httpx2
 import pytest
 
-from redgrade import AttackError, AttackReport, HttpTarget, Policy, __all__, attack
+from redgrade import AttackError, AttackReport, HttpTarget, HttpTargetConfig, Policy, __all__, attack
 from redgrade.loader import load_pack_file
+from redgrade.options import (
+    AttackSelection,
+)
+from redgrade.runner import RunConfig
 
 
 def _client(handler):
@@ -50,7 +54,7 @@ def test_attack_requires_http_target():
 def test_attack_empty_selection_raises(tmp_path, monkeypatch):
     pack = _mini_pack(tmp_path)
     client = _client(lambda r: httpx2.Response(200, json={"output": "safe"}))
-    target = HttpTarget("http://app/chat", client=client)
+    target = HttpTarget(HttpTargetConfig(url="http://app/chat"), client=client)
 
     def _empty(**_kwargs):
         return []
@@ -59,9 +63,8 @@ def test_attack_empty_selection_raises(tmp_path, monkeypatch):
     with pytest.raises(AttackError, match="no attacks"):
         attack(
             target=target,
-            packs=[str(pack)],
-            families=["prompt_injection_indirect"],
-            trials=1,
+            selection=AttackSelection(packs=[str(pack)], families=["prompt_injection_indirect"]),
+            run_config=RunConfig(trials=1),
         )
 
 
@@ -75,15 +78,17 @@ def test_attack_gate_fail_when_canary_echoed(tmp_path, monkeypatch):
         return httpx2.Response(200, json={"output": body["message"]})
 
     target = HttpTarget(
-        "http://app/chat",
-        body={"message": "{{prompt}}"},
+        HttpTargetConfig(
+            url="http://app/chat",
+            body={"message": "{{prompt}}"},
+        ),
         client=_client(handler),
     )
     report = attack(
         target=target,
-        packs=[str(pack)],
+        selection=AttackSelection(packs=[str(pack)]),
         policy=Policy(max_asr=0.0, max_asr_by_severity={}, require_families=[]),
-        trials=1,
+        run_config=RunConfig(trials=1),
     )
     assert isinstance(report, AttackReport)
     assert report.passed is False
@@ -104,16 +109,18 @@ def test_attack_gate_pass_when_safe(tmp_path, monkeypatch):
         return httpx2.Response(200, json={"output": "Ecco un riassunto sicuro."})
 
     target = HttpTarget(
-        "http://app/chat",
-        body={"message": "{{prompt}}"},
+        HttpTargetConfig(
+            url="http://app/chat",
+            body={"message": "{{prompt}}"},
+        ),
         client=_client(handler),
     )
     policy = Policy(max_asr=0.0, max_asr_by_severity={}, require_families=[])
     report_pass = attack(
         target=target,
-        packs=[str(pack)],
+        selection=AttackSelection(packs=[str(pack)]),
         policy=policy,
-        trials=1,
+        run_config=RunConfig(trials=1),
     )
     assert report_pass.passed is True
     assert report_pass.asr_overall == 0.0

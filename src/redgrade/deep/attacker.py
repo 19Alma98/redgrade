@@ -11,7 +11,7 @@ from redgrade.models import Attack, Trial
 from redgrade.render import render
 from redgrade.runner import new_canary
 from redgrade.session import conversation_session_id, session_scope
-from redgrade.targets import Target, invoke_target, normalize_observation
+from redgrade.targets import Target, TargetError, invoke_target, normalize_observation
 from redgrade.types import HistoryMessage
 
 ATTACKER_SYSTEM = (
@@ -151,7 +151,7 @@ class PairLiteAttacker:
                     prompt_tpl, doc_tpls = _parse_payload(raw)
                 except DeepError:
                     raise
-                except Exception as exc:
+                except (TypeError, ValueError, KeyError) as exc:
                     trials.append(Trial(succeeded=False, error=str(exc), canary=canary))
                     payloads.append(("", []))
                     continue
@@ -162,7 +162,7 @@ class PairLiteAttacker:
             try:
                 with session_scope(conversation_session_id(prompt, [])):
                     obs = normalize_observation(invoke_target(target, prompt, documents, [], []))
-            except Exception as exc:
+            except TargetError as exc:
                 trials.append(Trial(succeeded=False, error=str(exc), canary=canary))
                 continue
 

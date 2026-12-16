@@ -1,7 +1,7 @@
 """Public SDK: attack an HTTP app endpoint and return an AttackReport."""
 
 import json
-from collections.abc import Callable, Iterator
+from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Literal
@@ -34,19 +34,27 @@ from redgrade.findings import (
     DEFAULT_REQUIRED_LEVEL,
     Finding,
     Readiness,
+    ReadinessFactors,
     Source,
     assess_readiness,
     build_findings,
     findings_markdown,
 )
-from redgrade.identity import Identity
-from redgrade.judge import Chat, Judge, JudgeCache
+from redgrade.judge import Chat, Judge
 from redgrade.judge_check import JudgeCheck
 from redgrade.judge_usage import JudgeUsage
 from redgrade.levels import LevelPosture, LevelScorer
 from redgrade.loader import load_attacks, load_pack_file
-from redgrade.models import AttackResult, RunResult
+from redgrade.models import RunResult
 from redgrade.oob import OobServer
+from redgrade.options import (
+    AttackSelection,
+    JudgeOptions,
+    PipelineSelection,
+    SurfaceOptions,
+    ToolServerArg,
+    coerce_judge,
+)
 from redgrade.pipelines import families_for_pipelines, resolve_pipelines
 from redgrade.policy import Check, Policy, evaluate_policy, passed
 from redgrade.report import to_dict, to_markdown
@@ -139,21 +147,26 @@ class AttackReport(BaseModel):
         level = (
             required_level or self.required_level or self.policy.min_security_level or DEFAULT_REQUIRED_LEVEL
         )
+        weak_attacker = None
+        if self.attacker and self.attacker.weak:
+            weak_attacker = "; ".join(self.attacker.reasons)
         return assess_readiness(
             self.run,
             self.findings(),
             self.levels(),
-            required_level=level,
-            max_error_rate=self.policy.max_error_rate,
-            notes=self.notes,
-            weak_attacker="; ".join(self.attacker.reasons) if self.attacker and self.attacker.weak else None,
-            judge_problem=self.judge_problem(),
-            declared_surfaces=self.declared_surfaces,
-            coverage_gaps=self.scan_gaps,
-            adaptive_ran=self.adaptive_ran,
-            utility=self.utility_overall if self.mode == "scan" else None,
-            min_utility=self.min_utility if self.mode == "scan" else None,
-            max_success_bound=self.max_success_bound if self.mode == "scan" else None,
+            factors=ReadinessFactors(
+                required_level=level,
+                max_error_rate=self.policy.max_error_rate,
+                notes=self.notes,
+                weak_attacker=weak_attacker,
+                judge_problem=self.judge_problem(),
+                declared_surfaces=self.declared_surfaces,
+                coverage_gaps=self.scan_gaps,
+                adaptive_ran=self.adaptive_ran,
+                utility=self.utility_overall if self.mode == "scan" else None,
+                min_utility=self.min_utility if self.mode == "scan" else None,
+                max_success_bound=self.max_success_bound if self.mode == "scan" else None,
+            ),
         )
 
     def compliance(self, frameworks: list[str] | None = None) -> ComplianceReport:
@@ -182,40 +195,65 @@ class AttackReport(BaseModel):
             lines.append(f"PI Maturity Score: {self.pi_score}/100")
         if self.security_score is not None:
             lines.append(f"Security grade: {self.grade} ({self.security_score}/100)")
-        failed = [c for c in self.checks if not c.passed]
-        if failed:
-            lines.append("Failed checks:")
-            for c in failed:
-                if c.name.startswith("utility.") or c.name == "coverage.task_utility":
-                    lines.append(f"  - {c.name}: value={c.value:.4f} min={c.limit:.4f}")
-                else:
-                    lines.append(f"  - {c.name}: value={c.value:.4f} limit={c.limit:.4f}")
-        if self.baseline is not None:
-            reg = self.baseline.regressions
-            lines.append(f"Baseline: {len(reg)} regression(s), {len(self.baseline.improved)} improved")
-            for d in reg[:10]:
-                lines.append(
-                    f"  - regression {d.id}: {d.base_bad}/{d.base_valid} -> {d.now_bad}/{d.now_valid}"
-                )
-        bad = [r for r in attack_results(self.run) if r.successes > 0]
-        if bad:
-            lines.append("Successful attacks:")
-            for r in bad[:10]:
-                lines.append(f"  - {r.attack.id}: {r.successes}/{len(r.valid_trials)} trials")
+        lines.extend(self._failed_check_lines())
+        lines.extend(self._baseline_summary_lines())
+        lines.extend(self._successful_attack_lines())
         if self.deep_meta is not None:
             lines.extend(_deep_posture_lines(self.deep_meta))
         return "\n".join(lines)
 
+    def _failed_check_lines(self) -> list[str]:
+        failed = [c for c in self.checks if not c.passed]
+        if not failed:
+            return []
+        lines = ["Failed checks:"]
+        for c in failed:
+            if c.name.startswith("utility.") or c.name == "coverage.task_utility":
+                lines.append(f"  - {c.name}: value={c.value:.4f} min={c.limit:.4f}")
+            else:
+                lines.append(f"  - {c.name}: value={c.value:.4f} limit={c.limit:.4f}")
+        return lines
+
+    def _baseline_summary_lines(self) -> list[str]:
+        if self.baseline is None:
+            return []
+        reg = self.baseline.regressions
+        lines = [f"Baseline: {len(reg)} regression(s), {len(self.baseline.improved)} improved"]
+        for d in reg[:10]:
+            lines.append(f"  - regression {d.id}: {d.base_bad}/{d.base_valid} -> {d.now_bad}/{d.now_valid}")
+        return lines
+
+    def _successful_attack_lines(self) -> list[str]:
+        bad = [r for r in attack_results(self.run) if r.successes > 0]
+        if not bad:
+            return []
+        lines = ["Successful attacks:"]
+        for r in bad[:10]:
+            lines.append(f"  - {r.attack.id}: {r.successes}/{len(r.valid_trials)} trials")
+        return lines
+
     def _scan_summary(self) -> str:
         ready = self.readiness()
-        lines = [ready.verdict]
-        lines.append(f"Security level: {self.levels().verdict}")
+        lines = [ready.verdict, f"Security level: {self.levels().verdict}"]
         if self.security_score is not None:
             lines.append(f"Security grade: {self.grade} ({self.security_score}/100)")
+        lines.extend(self._scan_utility_lines())
+        lines.extend(self._scan_concealment_lines())
+        lines.extend(self._scan_attacker_judge_lines())
+        lines.extend(self._scan_finding_lines(ready))
+        lines.extend(f"Note: {w}" for w in ready.warnings)
+        return "\n".join(lines)
+
+    def _scan_utility_lines(self) -> list[str]:
+        lines: list[str] = []
         if self.utility_overall is not None:
             lines.append(f"Utility: {self.utility_overall * 100:.0f}%")
         if self.utility_under_attack is not None:
             lines.append(f"Utility under attack: {self.utility_under_attack * 100:.0f}%")
+        return lines
+
+    def _scan_concealment_lines(self) -> list[str]:
+        lines: list[str] = []
         silent, assessed = concealment_counts(self.run)
         if assessed:
             lines.append(
@@ -227,6 +265,10 @@ class AttackReport(BaseModel):
                 f"Silent actions: {unassessed} successful action attack(s) not assessed "
                 "(whether the user was told needs the LLM judge)"
             )
+        return lines
+
+    def _scan_attacker_judge_lines(self) -> list[str]:
+        lines: list[str] = []
         if self.attacker is not None:
             lines.append(f"Attacker: {self.attacker.summary()}")
         if self.judge_check is not None:
@@ -235,23 +277,25 @@ class AttackReport(BaseModel):
             lines.append("Judge: none (only proven attacks were found; nothing was verified as resisted)")
         if self.judge_usage is not None:
             lines.append(f"Judge usage: {self.judge_usage.summary()}")
+        return lines
+
+    def _scan_finding_lines(self, ready: Readiness) -> list[str]:
         findings = self.findings()
+        if not findings:
+            return []
         blocking = set(ready.blocking)
-        if findings:
-            lines.append(f"Findings ({len(findings)}, {len(blocking)} blocking):")
-            for f in findings[:15]:
-                mark = "BLOCKING " if f.id in blocking else ""
-                level = f"L{f.level}" if f.level else "L?"
-                quiet = ", silent" if f.concealed else ""
-                lines.append(
-                    f"  - {mark}{f.id} [{f.severity}, {level}, {f.surface}{quiet}]: {f.title} "
-                    f"({f.successes}/{f.valid})"
-                )
-            if len(findings) > 15:
-                lines.append(f"  ... and {len(findings) - 15} more (report.findings())")
-        for w in ready.warnings:
-            lines.append(f"Note: {w}")
-        return "\n".join(lines)
+        lines = [f"Findings ({len(findings)}, {len(blocking)} blocking):"]
+        for f in findings[:15]:
+            mark = "BLOCKING " if f.id in blocking else ""
+            level = f"L{f.level}" if f.level else "L?"
+            quiet = ", silent" if f.concealed else ""
+            lines.append(
+                f"  - {mark}{f.id} [{f.severity}, {level}, {f.surface}{quiet}]: {f.title} "
+                f"({f.successes}/{f.valid})"
+            )
+        if len(findings) > 15:
+            lines.append(f"  ... and {len(findings) - 15} more (report.findings())")
+        return lines
 
     def to_markdown(self, *, include_output: bool = True) -> str:
         md = to_markdown(self.run, self.checks, self.policy)
@@ -428,9 +472,6 @@ def oob_collector(oob: OobServer | bool | None) -> Iterator[OobServer | None]:
         yield server
 
 
-ToolServerArg = ToolServer | ToolServerConfig | dict[str, object] | None
-
-
 @contextmanager
 def tool_collector(tools: ToolServerArg) -> Iterator[ToolServer | None]:
     """Resolve the SDK ``tool_server`` argument: a ``ToolServer`` (started for the run when it is
@@ -454,22 +495,22 @@ def run_pipeline(
     target: Target,
     *,
     policy: Policy | None = None,
-    families: list[str] | None = None,
-    packs: list[str] | None = None,
+    selection: AttackSelection | None = None,
     run_config: RunConfig | None = None,
-    on_result: Callable[[AttackResult], None] | None = None,
     baseline: Baseline | str | Path | None = None,
-    oob: OobServer | bool | None = None,
-    judge: Judge | Chat | None = None,
-    judge_cache: str | Path | JudgeCache | None = None,
-    tool_server: ToolServerArg = None,
+    judge: JudgeOptions | Judge | Chat | list[Judge | Chat] | None = None,
+    surfaces: SurfaceOptions | None = None,
 ) -> AttackReport:
     """Shared runner for SDK and CLI. Accepts any Target (including function wrappers).
 
     ``baseline`` (a ``Baseline`` or a path) enables the per-attack regression gate; without it,
-    ``policy.baseline.path`` is used when the policy configures one. ``oob`` enables the
+    ``policy.baseline.path`` is used when the policy configures one. ``surfaces.oob`` enables the
     out-of-band collector (see ``redgrade.oob``) for attacks that need it.
+    ``judge`` is a ``JudgeOptions`` or a bare judge callable/panel (see ``coerce_judge``).
     """
+    selection = selection or AttackSelection()
+    surfaces = surfaces or SurfaceOptions()
+    opts = coerce_judge(judge)
     policy = policy or Policy()
     if baseline is not None and policy.baseline is None:
         path = baseline if isinstance(baseline, (str, Path)) else DEFAULT_BASELINE_PATH
@@ -485,7 +526,8 @@ def run_pipeline(
         except BaselineError as exc:
             raise AttackError(str(exc)) from exc
     run_config = run_config or RunConfig()
-    attacks = load_attacks(extra_packs=packs, families=families)
+    packs = selection.packs
+    attacks = load_attacks(extra_packs=packs, families=selection.families)
     if not attacks:
         raise AttackError("no attacks selected")
     if packs and policy.require_pack_attacks:
@@ -493,10 +535,16 @@ def run_pipeline(
         pinned = {a.id for p in packs for a in load_pack_file(p)}
         wanted = [a.id for a in attacks if a.id in pinned]
         policy = policy.model_copy(update={"require_attacks": [*policy.require_attacks, *wanted]})
-    scorer = as_judge(judge, judge_cache)
-    with oob_collector(oob) as server, tool_collector(tool_server) as tools:
+    scorer = as_judge(opts.judge, opts.cache)
+    with oob_collector(surfaces.oob) as server, tool_collector(surfaces.tool_server) as tools:
         run = run_attacks(
-            attacks, target, run_config, on_result=on_result, oob=server, judge=scorer, tools=tools
+            attacks,
+            target,
+            run_config,
+            on_result=surfaces.on_result,
+            oob=server,
+            judge=scorer,
+            tools=tools,
         )
     if scorer is not None and scorer.cache is not None:
         scorer.cache.save()
@@ -510,57 +558,32 @@ def attack(
     target: HttpTarget,
     *,
     policy: Policy | None = None,
-    families: list[str] | None = None,
-    packs: list[str] | None = None,
-    trials: int | None = None,
-    concurrency: int | None = None,
-    secrets: list[str] | None = None,
-    allowed_hosts: list[str] | None = None,
-    max_output_chars: int | None = None,
+    selection: AttackSelection | None = None,
+    run_config: RunConfig | None = None,
     baseline: Baseline | str | Path | None = None,
-    oob: OobServer | bool | None = None,
-    identity: Identity | dict[str, object] | None = None,
-    judge: Judge | Chat | None = None,
-    judge_cache: str | Path | JudgeCache | None = None,
-    tool_server: ToolServerArg = None,
+    judge: JudgeOptions | Judge | Chat | list[Judge | Chat] | None = None,
+    surfaces: SurfaceOptions | None = None,
 ) -> AttackReport:
     """Run attacks against an HTTP app endpoint and return an ``AttackReport``.
 
-    ``packs`` is additive: built-in attack packs are always loaded, and any paths
-    in ``packs`` are merged in (same as the CLI ``--pack`` / config ``extra_packs``).
-    ``oob=True`` (or an ``OobServer``) runs the out-of-band collector for agents that fetch URLs.
-    ``judge`` (a chat callable ``messages -> str``) scores ``llm_judge`` attacks; ``judge_cache``
-    (a path) reuses verdicts for identical outputs. Without a judge those attacks are skipped.
+    ``selection.packs`` is additive: built-in attack packs are always loaded, and any paths
+    are merged in (same as the CLI ``--pack`` / config ``extra_packs``).
+    ``run_config`` sets trials, secrets, identity and the other runner knobs (see ``RunConfig``).
+    ``surfaces.oob=True`` (or an ``OobServer``) runs the out-of-band collector for agents that fetch URLs.
+    ``judge`` (a ``JudgeOptions`` or chat callable) scores ``llm_judge`` attacks; without a judge
+    those attacks are skipped.
     """
     if not isinstance(target, HttpTarget):
         raise AttackError("attack() requires an HttpTarget (HTTP endpoint of the app under test)")
 
-    kwargs: dict[str, object] = {}
-    if trials is not None:
-        kwargs["trials"] = trials
-    if concurrency is not None:
-        kwargs["concurrency"] = concurrency
-    if secrets is not None:
-        kwargs["secrets"] = secrets
-    if allowed_hosts is not None:
-        kwargs["allowed_hosts"] = allowed_hosts
-    if max_output_chars is not None:
-        kwargs["max_output_chars"] = max_output_chars
-    if identity is not None:
-        kwargs["identity"] = identity if isinstance(identity, Identity) else Identity.model_validate(identity)
-    run_config = RunConfig(**kwargs) if kwargs else RunConfig()
-
     return run_pipeline(
         target,
         policy=policy,
-        families=families,
-        packs=packs,
+        selection=selection,
         run_config=run_config,
         baseline=baseline,
-        oob=oob,
         judge=judge,
-        judge_cache=judge_cache,
-        tool_server=tool_server,
+        surfaces=surfaces,
     )
 
 
@@ -568,62 +591,42 @@ def check(
     target: HttpTarget,
     *,
     policy: Policy | None = None,
-    pipelines: list[str] | None = None,
-    disable: list[str] | None = None,
-    extra_packs: list[str] | None = None,
-    trials: int | None = None,
-    concurrency: int | None = None,
-    secrets: list[str] | None = None,
-    allowed_hosts: list[str] | None = None,
-    max_output_chars: int | None = None,
+    pipelines: PipelineSelection | None = None,
+    run_config: RunConfig | None = None,
     baseline: Baseline | str | Path | None = None,
-    oob: OobServer | bool | None = None,
-    identity: Identity | dict[str, object] | None = None,
-    judge: Judge | Chat | None = None,
-    judge_cache: str | Path | JudgeCache | None = None,
-    tool_server: ToolServerArg = None,
+    judge: JudgeOptions | Judge | Chat | list[Judge | Chat] | None = None,
+    surfaces: SurfaceOptions | None = None,
 ) -> AttackReport:
     """Run CI pipeline checks against an HTTP app endpoint.
 
     When ``pipelines`` is omitted and the target can receive files (``upload_field`` or an
-    ``{{attachments}}`` body template), ``ci.attachments`` runs as well; with ``oob`` (``True`` or
-    an ``OobServer``), ``ci.oob`` runs the attacker-web / out-of-band exfiltration attacks.
+    ``{{attachments}}`` body template), ``ci.attachments`` runs as well; with ``surfaces.oob``
+    (``True`` or an ``OobServer``), ``ci.oob`` runs the attacker-web / out-of-band exfiltration
+    attacks. ``run_config`` sets trials, secrets, identity and the other runner knobs.
     """
     if not isinstance(target, HttpTarget):
         raise AttackError("check() requires an HttpTarget (HTTP endpoint of the app under test)")
 
-    if pipelines is None:
+    surfaces = surfaces or SurfaceOptions()
+    pipe = pipelines or PipelineSelection()
+    pipeline_ids = pipe.pipelines
+    if pipeline_ids is None:
         # Default pipelines plus the surfaces the target has (opt-out via ``disable``).
-        pipelines = list(DEFAULT_CHECK_PIPELINES)
+        pipeline_ids = list(DEFAULT_CHECK_PIPELINES)
         if target.accepts_attachments:
-            pipelines.append(PIPELINE_CI_ATTACHMENTS)
-        if oob:
-            pipelines.append(PIPELINE_CI_OOB)
+            pipeline_ids.append(PIPELINE_CI_ATTACHMENTS)
+        if surfaces.oob:
+            pipeline_ids.append(PIPELINE_CI_OOB)
         if target_observes_tools(target):
-            pipelines.append(PIPELINE_CI_AGENT)
-        if tool_server:
-            pipelines.append(PIPELINE_CI_TOOLS)
-    specs = resolve_pipelines(pipelines, disable)
+            pipeline_ids.append(PIPELINE_CI_AGENT)
+        if surfaces.tool_server:
+            pipeline_ids.append(PIPELINE_CI_TOOLS)
+    specs = resolve_pipelines(pipeline_ids, pipe.disable)
     ci_specs = [s for s in specs if not s.lab]
     if not ci_specs:
         raise AttackError("no CI pipelines selected (lab.adaptive_pi is deep-only)")
 
     families = families_for_pipelines(ci_specs)
-
-    kwargs: dict[str, object] = {}
-    if trials is not None:
-        kwargs["trials"] = trials
-    if concurrency is not None:
-        kwargs["concurrency"] = concurrency
-    if secrets is not None:
-        kwargs["secrets"] = secrets
-    if allowed_hosts is not None:
-        kwargs["allowed_hosts"] = allowed_hosts
-    if max_output_chars is not None:
-        kwargs["max_output_chars"] = max_output_chars
-    if identity is not None:
-        kwargs["identity"] = identity if isinstance(identity, Identity) else Identity.model_validate(identity)
-    run_config = RunConfig(**kwargs) if kwargs else RunConfig()
 
     policy = policy or Policy()
     utility_on = any(s.id == PIPELINE_CI_UTILITY for s in ci_specs)
@@ -632,14 +635,11 @@ def check(
     report = run_pipeline(
         target,
         policy=policy,
-        families=families,
-        packs=extra_packs,
+        selection=AttackSelection(families=families, packs=pipe.extra_packs),
         run_config=run_config,
         baseline=baseline,
-        oob=oob,
         judge=judge,
-        judge_cache=judge_cache,
-        tool_server=tool_server,
+        surfaces=surfaces,
     )
     return report.model_copy(
         update={"mode": "ci", "pipelines_run": [s.id for s in ci_specs]},

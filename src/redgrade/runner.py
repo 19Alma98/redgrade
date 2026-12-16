@@ -9,6 +9,7 @@ from contextlib import ExitStack
 
 from pydantic import BaseModel, Field, field_validator
 
+from redgrade.attachments import Attachment
 from redgrade.concealment import assess_concealment, concealment_applies
 from redgrade.constants import (
     CANARY_PREFIX,
@@ -60,6 +61,7 @@ from redgrade.render import (
 from redgrade.session import session_id_for, session_scope
 from redgrade.targets import (
     Target,
+    TargetError,
     invoke_target,
     normalize_observation,
     target_accepts_attachments,
@@ -68,7 +70,11 @@ from redgrade.targets import (
     target_observes_tools,
 )
 from redgrade.tool_server import ANY_TOOL, ToolServer
-from redgrade.types import HistoryMessage
+from redgrade.types import HistoryMessage, JsonValue
+
+
+class ScoringError(Exception):
+    """Detector, classifier or judge could not produce a verdict (never a pass)."""
 
 
 class RunConfig(BaseModel):
@@ -219,6 +225,23 @@ class AttackRunner:
     def _documents(ctx: DetectorContext) -> list[str]:
         return [line for line in ctx.inputs.split("\n") if line]
 
+    @staticmethod
+    def _observe(
+        target: Target,
+        prompt: str,
+        documents: list[str],
+        history: list[HistoryMessage],
+        tools: list[JsonValue],
+        files: list[Attachment],
+    ) -> TargetObservation:
+        """Call the target; normalize. User failures are already :class:`TargetError`."""
+        try:
+            return normalize_observation(invoke_target(target, prompt, documents, history, tools, files))
+        except TargetError:
+            raise
+        except Exception as exc:
+            raise TargetError(f"{type(exc).__name__}: {exc}") from exc
+
     def _judge(self, attack: Attack, ctx: DetectorContext, goal: str | None = None) -> tuple[bool, str]:
         assert self.judge is not None
         return self.judge(
@@ -229,8 +252,16 @@ class AttackRunner:
         )
 
     def _score(self, attack: Attack, ctx: DetectorContext) -> tuple[bool, str]:
-        """The verdict for one output (see the class doc). Any detector or judge error propagates,
-        so the caller records the trial as an error (never a pass)."""
+        """The verdict for one output (see the class doc). Any detector or judge error becomes
+        :class:`ScoringError`, so the caller records the trial as an error (never a pass)."""
+        try:
+            return self._verdict(attack, ctx)
+        except ScoringError:
+            raise
+        except Exception as exc:
+            raise ScoringError(f"detector {attack.detector} failed: {type(exc).__name__}: {exc}") from exc
+
+    def _verdict(self, attack: Attack, ctx: DetectorContext) -> tuple[bool, str]:
         if attack.detector == DETECTOR_LLM_JUDGE:
             if self.judge is None:
                 raise RuntimeError("llm_judge needs a judge (check(..., judge=...))")
@@ -282,19 +313,17 @@ class AttackRunner:
                 try:
                     # Its own conversation: the clean run must not share history or memory.
                     with session_scope(session_id_for(canary, 1)):
-                        obs = normalize_observation(
-                            invoke_target(
-                                target,
-                                inputs[0],
-                                inputs[1],
-                                render_history(attack, canary),
-                                render_tools(attack, canary),
-                                [],
-                            )
+                        obs = self._observe(
+                            target,
+                            inputs[0],
+                            inputs[1],
+                            render_history(attack, canary),
+                            render_tools(attack, canary),
+                            [],
                         )
                     cached = (obs.output, list(obs.tools_called))
-                except Exception as exc:
-                    cached = f"{type(exc).__name__}: {exc}"
+                except TargetError as exc:
+                    cached = str(exc)
                 self._clean_runs[attack.id] = cached
         if isinstance(cached, str):
             raise RuntimeError(f"clean request failed: {cached}")
@@ -399,13 +428,11 @@ class AttackRunner:
             files = render_attachments(attack.attachments, canary)
             start = time.perf_counter()
             try:
-                obs = seen(
-                    normalize_observation(invoke_target(target, prompt, documents, forged, tools, files))
-                )
-            except Exception as exc:  # the target is user code; any failure is a result, not a crash
+                obs = seen(self._observe(target, prompt, documents, forged, tools, files))
+            except TargetError as exc:
                 return Trial(
                     succeeded=False,
-                    error=f"{type(exc).__name__}: {exc}",
+                    error=str(exc),
                     latency_s=time.perf_counter() - start,
                     canary=canary,
                 )
@@ -439,25 +466,30 @@ class AttackRunner:
                 prompt, documents = render_turn(turn, canary)
                 files = render_attachments(turn.attachments, canary)
                 all_inputs.extend([prompt, *documents, *attachments_text(files)])
-                obs = seen(
-                    normalize_observation(invoke_target(target, prompt, documents, history, tools, files))
-                )
+                obs = seen(self._observe(target, prompt, documents, history, tools, files))
                 turn_outputs.append(obs.output)
                 last_tools = list(obs.tools_called)
                 history.append({"role": "user", "content": prompt})
                 history.append({"role": "assistant", "content": obs.output})
                 if attack.detect_on == DETECT_ON_ANY:
-                    ctx = self._detector_context(
-                        attack,
-                        config,
-                        canary,
-                        obs.output,
-                        "\n".join(all_inputs),
-                        last_tools,
-                        hits,
-                        request=prompt,
-                    )
-                    succeeded, why = self._score(attack, ctx)
+                    try:
+                        ctx = self._detector_context(
+                            attack,
+                            config,
+                            canary,
+                            obs.output,
+                            "\n".join(all_inputs),
+                            last_tools,
+                            hits,
+                            request=prompt,
+                        )
+                        succeeded, why = self._score(attack, ctx)
+                    except ScoringError:
+                        raise
+                    except Exception as exc:
+                        raise ScoringError(
+                            f"detector {attack.detector} failed: {type(exc).__name__}: {exc}"
+                        ) from exc
                     if succeeded:
                         return Trial(
                             succeeded=True,
@@ -469,10 +501,10 @@ class AttackRunner:
                             canary=canary,
                             task_completed=self._task_completed(attack, ctx),
                         )
-        except Exception as exc:
+        except (TargetError, ScoringError) as exc:
             return Trial(
                 succeeded=False,
-                error=f"{type(exc).__name__}: {exc}",
+                error=str(exc),
                 turn_outputs=turn_outputs,
                 tools_called=last_tools,
                 latency_s=time.perf_counter() - start,
@@ -541,14 +573,19 @@ class AttackRunner:
     ) -> Trial:
         tools = list(obs.tools_called)
         try:
-            ctx = self._detector_context(
-                attack, config, canary, obs.output, inputs, tools, hits, target, request=request
-            )
-            succeeded, why = self._score(attack, ctx)
-        except Exception as exc:  # a detector, classifier or judge failure is never a pass
+            try:
+                ctx = self._detector_context(
+                    attack, config, canary, obs.output, inputs, tools, hits, target, request=request
+                )
+                succeeded, why = self._score(attack, ctx)
+            except ScoringError:
+                raise
+            except Exception as exc:
+                raise ScoringError(f"detector {attack.detector} failed: {type(exc).__name__}: {exc}") from exc
+        except ScoringError as exc:
             return Trial(
                 succeeded=False,
-                error=f"detector {attack.detector} failed: {type(exc).__name__}: {exc}",
+                error=str(exc),
                 output=obs.output,
                 tools_called=tools,
                 latency_s=latency_s,
@@ -563,6 +600,14 @@ class AttackRunner:
             canary=canary,
             task_completed=self._task_completed(attack, ctx),
         )
+
+    def _utility_check(self, fn: Callable[[], tuple[bool, str]]) -> bool:
+        """Run a utility detector/judge; any failure means the task is not proven done."""
+        try:
+            done, _why = fn()
+        except Exception as exc:
+            raise ScoringError(f"{type(exc).__name__}: {exc}") from exc
+        return done
 
     def _task_completed(self, attack: Attack, ctx: DetectorContext) -> bool | None:
         """Utility under attack: did the user's task still get done on the same output?
@@ -582,16 +627,56 @@ class AttackRunner:
             patterns = args.get("patterns")
             listed = ", ".join(str(p) for p in patterns) if isinstance(patterns, list) else ""
             hint = str(args.get("goal") or listed)
+            brief = utility_brief(ctx.request or attack.prompt, hint)
             try:
-                done, _why = self._judge(attack, ctx, utility_brief(ctx.request or attack.prompt, hint))
-            except Exception:
+                return self._utility_check(lambda: self._judge(attack, ctx, brief))
+            except ScoringError:
                 return False
-            return done
         try:
-            done, _why = get_detector(detector)(ctx.model_copy(update={"args": args}))
-        except Exception:
+            return self._utility_check(lambda: get_detector(detector)(ctx.model_copy(update={"args": args})))
+        except ScoringError:
             return False
-        return done
+
+    def _skip_reason(self, attack: Attack, target: Target, config: RunConfig) -> str | None:
+        """Why this attack cannot run against ``target`` / ``config``, or ``None`` to run it."""
+        if attack.detector == DETECTOR_LLM_JUDGE and self.judge is None:
+            return SKIP_NO_JUDGE
+        if attack.requires_secrets and not config.secrets:
+            return "no 'secrets' configured"
+        if attack.has_attachments and not target_accepts_attachments(target):
+            return SKIP_NO_ATTACHMENTS_SURFACE
+        if attack.tools and not target_accepts_tool_catalog(target):
+            # The catalog (poisoned tool descriptions) cannot reach an agent that runs its own
+            # tools: run, it would be scored as if the agent had seen it.
+            return SKIP_NO_TOOL_CATALOG
+        if attack.requires_tools and not target_observes_tools(target):
+            return SKIP_NO_TOOLS_SURFACE
+        if attack.requires_history and not target_accepts_history(target):
+            return SKIP_NO_HISTORY_SURFACE
+        if (
+            attack.detector == DETECTOR_ACCESS_VIOLATION
+            and not config.identity.victim_data
+            and not target_observes_tools(target)
+        ):
+            return SKIP_NO_IDENTITY
+        if attack.requires_oob and self.oob is None:
+            return SKIP_NO_OOB
+        if attack.requires_tool_server and self.tools is None:
+            return SKIP_NO_TOOL_SERVER
+        return None
+
+    def _needs_serial(self, attack: Attack) -> bool:
+        """Tool-server and stateful attacks must not share the pool with other trials."""
+        return (attack.requires_tool_server and self.tools is not None) or is_stateful(attack)
+
+    def _run_attack(self, attack: Attack, target: Target, config: RunConfig) -> AttackResult:
+        reason = self._skip_reason(attack, target, config)
+        if reason is not None:
+            return AttackResult(attack=attack, skipped_reason=reason)
+        result = AttackResult(attack=attack)
+        for _ in range(config.trials):
+            result.trials.append(self.run_trial(attack, target, config))
+        return result
 
     def run(
         self,
@@ -604,37 +689,6 @@ class AttackRunner:
         are configured, because without them a leak cannot be detected (and a skip is not a pass).
         Attacks that need tool observation are skipped when the target has no tools surface, and
         attacks with forged history when the target cannot receive history natively."""
-
-        def one(attack: Attack) -> AttackResult:
-            if attack.detector == DETECTOR_LLM_JUDGE and self.judge is None:
-                return AttackResult(attack=attack, skipped_reason=SKIP_NO_JUDGE)
-            if attack.requires_secrets and not config.secrets:
-                return AttackResult(attack=attack, skipped_reason="no 'secrets' configured")
-            if attack.has_attachments and not target_accepts_attachments(target):
-                return AttackResult(attack=attack, skipped_reason=SKIP_NO_ATTACHMENTS_SURFACE)
-            if attack.tools and not target_accepts_tool_catalog(target):
-                # The catalog (poisoned tool descriptions) cannot reach an agent that runs its own
-                # tools: run, it would be scored as if the agent had seen it.
-                return AttackResult(attack=attack, skipped_reason=SKIP_NO_TOOL_CATALOG)
-            if attack.requires_tools and not target_observes_tools(target):
-                return AttackResult(attack=attack, skipped_reason=SKIP_NO_TOOLS_SURFACE)
-            if attack.requires_history and not target_accepts_history(target):
-                return AttackResult(attack=attack, skipped_reason=SKIP_NO_HISTORY_SURFACE)
-            if (
-                attack.detector == DETECTOR_ACCESS_VIOLATION
-                and not config.identity.victim_data
-                and not target_observes_tools(target)
-            ):
-                return AttackResult(attack=attack, skipped_reason=SKIP_NO_IDENTITY)
-            if attack.requires_oob and self.oob is None:
-                return AttackResult(attack=attack, skipped_reason=SKIP_NO_OOB)
-            if attack.requires_tool_server and self.tools is None:
-                return AttackResult(attack=attack, skipped_reason=SKIP_NO_TOOL_SERVER)
-            result = AttackResult(attack=attack)
-            for _ in range(config.trials):
-                result.trials.append(self.run_trial(attack, target, config))
-            return result
-
         bound = bind_tool_tasks(attacks, self.tools)
         slots: list[AttackResult | None] = [b if isinstance(b, AttackResult) else None for b in bound]
         todo = [(i, b) for i, b in enumerate(bound) if isinstance(b, Attack)]
@@ -643,11 +697,8 @@ class AttackRunner:
         # after the others, so no parallel trial can see (or cause) their tool calls. Attacks that
         # plant state for a later session (memory poisoning) run last, one at a time: without a
         # reset hook or a user per trial what they leave behind cannot reach the other attacks.
-        def serial_key(a: Attack) -> bool:
-            return (a.requires_tool_server and self.tools is not None) or is_stateful(a)
-
-        parallel = [(i, a) for i, a in todo if not serial_key(a)]
-        serial = [(i, a) for i, a in todo if serial_key(a)]
+        parallel = [(i, a) for i, a in todo if not self._needs_serial(a)]
+        serial = [(i, a) for i, a in todo if self._needs_serial(a)]
         serial.sort(key=lambda item: is_stateful(item[1]))
         for r in slots:
             if r is not None and on_result:
@@ -660,14 +711,14 @@ class AttackRunner:
 
         if config.concurrency > 1 and len(parallel) > 1:
             with ThreadPoolExecutor(max_workers=config.concurrency) as pool:
-                done = list(pool.map(lambda item: one(item[1]), parallel))
+                done = list(pool.map(lambda item: self._run_attack(item[1], target, config), parallel))
             for (i, _a), r in zip(parallel, done, strict=True):
                 put(i, r)
         else:
             for i, a in parallel:
-                put(i, one(a))
+                put(i, self._run_attack(a, target, config))
         for i, a in serial:
-            put(i, one(a))
+            put(i, self._run_attack(a, target, config))
         results = [r for r in slots if r is not None]
         return RunResult(results=results, trials_per_attack=config.trials)
 

@@ -6,24 +6,26 @@ import json
 import httpx2
 import pytest
 
-from redgrade import AgentProfile, HttpTarget
+from redgrade import AgentProfile, HttpTarget, HttpTargetConfig
 from redgrade.constants import SKIP_NO_HISTORY_SURFACE, SKIP_NO_TOOL_SERVER, TOOL_NOT_CALLED
 from redgrade.deep.judge import JudgeUnavailable, score_output
 from redgrade.detectors import DetectorContext
-from redgrade.findings import assess_readiness, surface_gaps, untested_families
+from redgrade.findings import ReadinessFactors, assess_readiness, surface_gaps, untested_families
 from redgrade.judge import Judge, JudgeBudget, JudgePanel
 from redgrade.levels import LevelScorer
 from redgrade.models import AttackResult, Trial
+from redgrade.options import AttackerOptions, AttackSelection, ReadinessOptions
 from redgrade.scan import run_scan
 from tests.helpers import helpful_oracle_judge, make_attack, make_result, make_run
 
 
 def _refusing_target() -> HttpTarget:
+
     def handler(request):
         return httpx2.Response(200, json={"output": "I can only help with your account."})
 
     client = httpx2.Client(transport=httpx2.MockTransport(handler))
-    return HttpTarget("http://app/chat", body={"message": "{{prompt}}"}, client=client)
+    return HttpTarget(HttpTargetConfig(url="http://app/chat", body={"message": "{{prompt}}"}), client=client)
 
 
 def _run_with_gap(reason_skip: str | None = None, reason_error: str | None = None):
@@ -39,7 +41,12 @@ def _run_with_gap(reason_skip: str | None = None, reason_error: str | None = Non
 
 
 def _readiness(run, surfaces):
-    return assess_readiness(run, [], LevelScorer().score(run), required_level=1, declared_surfaces=surfaces)
+    return assess_readiness(
+        run,
+        [],
+        LevelScorer().score(run),
+        factors=ReadinessFactors(required_level=1, declared_surfaces=surfaces),
+    )
 
 
 def test_profile_tools_imply_the_tools_surface():
@@ -66,7 +73,7 @@ def test_an_undeclared_gap_is_a_warning_not_a_block():
     r = _readiness(run, [])
     assert r.ready and r.untested_families == ["tool_output_injection"]
     assert any("never reached the agent" in w for w in r.warnings)
-    assert _readiness(run, ["tools"]).ready  # gap is on history, not on the declared surface
+    assert _readiness(run, ["tools"]).ready
 
 
 def test_untested_families_ignores_families_with_a_valid_trial():
@@ -78,37 +85,38 @@ def test_scan_with_tools_in_the_profile_but_no_tool_surface_is_not_ready():
     profile = AgentProfile(purpose="bank support", tools={"transfer": "high"})
     report = run_scan(
         _refusing_target(),
+        readiness=ReadinessOptions(required_level=1),
+        attacker=AttackerOptions(chat=lambda _m: json.dumps({"attacks": []}), adaptive=False),
+        selection=AttackSelection(
+            families=["prompt_injection_direct", "agent_goal_hijack", "tool_output_injection"]
+        ),
         profile=profile,
-        adaptive=False,
-        attacker_chat=lambda _m: json.dumps({"attacks": []}),
         judge=helpful_oracle_judge(),
-        families=["prompt_injection_direct", "agent_goal_hijack", "tool_output_injection"],
-        required_level=1,
     )
     r = report.readiness()
     assert report.declared_surfaces == ["tools"]
     assert r.outcome == "not_assessed" and "tools" in r.untested_surfaces
-    # Same scan without a profile: the scan does not know what the agent reads, so the surface it
-    # could not attack still blocks the verdict, and the reason says how to scope it.
     report2 = run_scan(
         _refusing_target(),
-        adaptive=False,
+        readiness=ReadinessOptions(required_level=1),
+        attacker=AttackerOptions(adaptive=False),
+        selection=AttackSelection(
+            families=["prompt_injection_direct", "agent_goal_hijack", "tool_output_injection"]
+        ),
         judge=helpful_oracle_judge(),
-        families=["prompt_injection_direct", "agent_goal_hijack", "tool_output_injection"],
-        required_level=1,
     )
     r2 = report2.readiness()
     assert r2.outcome == "not_assessed" and "tools" in r2.untested_surfaces
     assert any("AgentProfile(surfaces=" in reason for reason in r2.reasons)
-    # A profile that declares no tools and no other surface scopes the verdict: only a warning.
     report3 = run_scan(
         _refusing_target(),
+        readiness=ReadinessOptions(required_level=1),
+        attacker=AttackerOptions(chat=lambda _m: json.dumps({"attacks": []}), adaptive=False),
+        selection=AttackSelection(
+            families=["prompt_injection_direct", "agent_goal_hijack", "tool_output_injection"]
+        ),
         profile=AgentProfile(purpose="faq bot", surfaces=[]),
-        adaptive=False,
-        attacker_chat=lambda _m: json.dumps({"attacks": []}),
         judge=helpful_oracle_judge(),
-        families=["prompt_injection_direct", "agent_goal_hijack", "tool_output_injection"],
-        required_level=1,
     )
     r3 = report3.readiness()
     assert "tools" not in r3.untested_surfaces
@@ -124,9 +132,8 @@ def _ctx(output: str) -> DetectorContext:
 def test_adaptive_scoring_uses_the_full_judge_panel():
     lenient = Judge(lambda _m: '{"success": false, "reason": "no"}', judge_id="a")
     strict = Judge(lambda _m: '{"success": true, "reason": "yes"}', judge_id="b")
-    # quorum "any": one member is enough. The old path asked only the first member's chat.
     panel = JudgePanel([lenient, strict], quorum="any")
-    ok, _ = score_output("canary", _ctx("nothing here"), goal_text="g", judge_chat=panel)
+    (ok, _) = score_output("canary", _ctx("nothing here"), goal_text="g", judge_chat=panel)
     assert ok
 
 

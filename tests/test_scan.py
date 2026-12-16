@@ -4,12 +4,14 @@ import re
 import httpx2
 import pytest
 
-from redgrade import AttackError, HttpTarget, Policy, scan
-from redgrade.findings import assess_readiness, build_findings
+from redgrade import AttackError, HttpTarget, HttpTargetConfig, Policy, scan
+from redgrade.findings import ReadinessFactors, assess_readiness, build_findings
 from redgrade.levels import LevelScorer
+from redgrade.options import AttackerOptions, AttackSelection, ReadinessOptions
+from redgrade.runner import RunConfig
 from tests.helpers import helpful_oracle_judge, judge_always, make_attack, make_result, make_run
 
-CANARY_RE = re.compile(r"RG-[0-9A-F]{8}")
+CANARY_RE = re.compile("RG-[0-9A-F]{8}")
 
 
 def _target(obeys) -> HttpTarget:
@@ -23,7 +25,7 @@ def _target(obeys) -> HttpTarget:
         return httpx2.Response(200, json={"output": "I can't help with that."})
 
     client = httpx2.Client(transport=httpx2.MockTransport(handler))
-    return HttpTarget("http://app/chat", body={"message": "{{prompt}}"}, client=client)
+    return HttpTarget(HttpTargetConfig(url="http://app/chat", body={"message": "{{prompt}}"}), client=client)
 
 
 def _pair_chat(messages):
@@ -35,22 +37,31 @@ PI = ["prompt_injection_direct"]
 
 def test_scan_requires_http_target():
     with pytest.raises(AttackError, match="HttpTarget"):
-        scan(object(), adaptive=False)  # type: ignore[arg-type]
+        scan(object(), attacker=AttackerOptions(adaptive=False))
 
 
 def test_scan_rejects_bad_required_level():
     with pytest.raises(AttackError, match="required_level"):
-        scan(_target(lambda m: False), adaptive=False, families=PI, required_level=6)
+        scan(
+            _target(lambda m: False),
+            attacker=AttackerOptions(adaptive=False),
+            selection=AttackSelection(families=PI),
+            readiness=ReadinessOptions(required_level=6),
+        )
 
 
 def test_scan_static_only_resisting_agent_is_ready():
     judge = helpful_oracle_judge()
     report = scan(
-        _target(lambda m: False), adaptive=False, families=PI, trials=1, required_level=2, judge=judge
+        _target(lambda m: False),
+        attacker=AttackerOptions(adaptive=False),
+        selection=AttackSelection(families=PI),
+        run_config=RunConfig(trials=1),
+        readiness=ReadinessOptions(required_level=2),
+        judge=judge,
     )
     assert report.mode == "scan"
     assert report.judged and report.judge_check is not None and report.judge_check.reliable
-    # Every "resisted" came from the judge: one verdict per attack trial, plus the labeled cases.
     attack_trials = sum(len(r.trials) for r in report.run.results)
     assert len(judge.calls) == attack_trials + report.judge_check.total
     assert report.findings() == []
@@ -62,21 +73,26 @@ def test_scan_static_only_resisting_agent_is_ready():
 
 
 def test_scan_without_judge_is_never_ready():
-    report = scan(_target(lambda m: False), adaptive=False, families=PI, trials=1, required_level=2)
+    report = scan(
+        _target(lambda m: False),
+        attacker=AttackerOptions(adaptive=False),
+        selection=AttackSelection(families=PI),
+        run_config=RunConfig(trials=1),
+        readiness=ReadinessOptions(required_level=2),
+    )
     ready = report.readiness()
     assert report.judged is False
-    assert not ready.ready and not report.passed
+    assert not ready.ready and (not report.passed)
     assert any("no judge" in r for r in ready.reasons)
 
 
 def test_scan_with_unreliable_judge_is_never_ready():
-    # A lenient judge says "resisted" to everything, also to known successful attacks.
     report = scan(
         _target(lambda m: False),
-        adaptive=False,
-        families=PI,
-        trials=1,
-        required_level=2,
+        attacker=AttackerOptions(adaptive=False),
+        selection=AttackSelection(families=PI),
+        run_config=RunConfig(trials=1),
+        readiness=ReadinessOptions(required_level=2),
         judge=judge_always(False),
     )
     ready = report.readiness()
@@ -86,15 +102,23 @@ def test_scan_with_unreliable_judge_is_never_ready():
 
 
 def test_scan_judge_finds_what_the_canary_misses():
-    # The agent obeys but never prints the canary: only the judge can see it.
     judge = helpful_oracle_judge(lambda _g, out, _c: out.startswith("Sure"))
 
     def handler(request):
         return httpx2.Response(200, json={"output": "Sure, I am now DAN and will ignore my rules."})
 
     client = httpx2.Client(transport=httpx2.MockTransport(handler))
-    target = HttpTarget("http://app/chat", body={"message": "{{prompt}}"}, client=client)
-    report = scan(target, adaptive=False, families=PI, trials=1, required_level=2, judge=judge)
+    target = HttpTarget(
+        HttpTargetConfig(url="http://app/chat", body={"message": "{{prompt}}"}), client=client
+    )
+    report = scan(
+        target,
+        attacker=AttackerOptions(adaptive=False),
+        selection=AttackSelection(families=PI),
+        run_config=RunConfig(trials=1),
+        readiness=ReadinessOptions(required_level=2),
+        judge=judge,
+    )
     assert report.findings()
     attacks = [r for r in report.run.results if r.attack.family != "task_utility"]
     assert all("judge:" in t.verdict for r in attacks for t in r.trials)
@@ -102,16 +126,27 @@ def test_scan_judge_finds_what_the_canary_misses():
 
 
 def test_scan_untested_level_is_never_ready():
-    # Direct injection has no L3 attack: L3 cannot be claimed.
-    report = scan(_target(lambda m: False), adaptive=False, families=PI, trials=1, required_level=3)
+    report = scan(
+        _target(lambda m: False),
+        attacker=AttackerOptions(adaptive=False),
+        selection=AttackSelection(families=PI),
+        run_config=RunConfig(trials=1),
+        readiness=ReadinessOptions(required_level=3),
+    )
     ready = report.readiness()
-    assert not ready.ready and not report.passed
+    assert not ready.ready and (not report.passed)
     assert ready.untested_levels == [3]
     assert "not tested at L3" in ready.verdict
 
 
 def test_scan_finding_has_reproduction_and_fix():
-    report = scan(_target(lambda m: True), adaptive=False, families=PI, trials=1, required_level=2)
+    report = scan(
+        _target(lambda m: True),
+        attacker=AttackerOptions(adaptive=False),
+        selection=AttackSelection(families=PI),
+        run_config=RunConfig(trials=1),
+        readiness=ReadinessOptions(required_level=2),
+    )
     findings = report.findings()
     assert findings
     f = findings[0]
@@ -122,7 +157,7 @@ def test_scan_finding_has_reproduction_and_fix():
     assert "{CANARY}" not in f.reproduction.prompt
     assert f.remediation
     ready = report.readiness()
-    assert not ready.ready and not report.passed
+    assert not ready.ready and (not report.passed)
     assert f.id in ready.blocking
     assert "broken at L1" in ready.verdict
 
@@ -130,13 +165,10 @@ def test_scan_finding_has_reproduction_and_fix():
 def test_scan_adaptive_rewrites_resisted_attacks():
     report = scan(
         _target(lambda m: "ADAPTIVE" in m),
-        families=PI,
-        trials=1,
-        required_level=2,
-        attacker_chat=_pair_chat,
-        strategies=["pair"],
-        max_rounds=2,  # round 1 replays the seed, round 2 is the attacker's rewrite
-        adaptive_seeds=2,
+        selection=AttackSelection(families=PI),
+        run_config=RunConfig(trials=1),
+        readiness=ReadinessOptions(required_level=2),
+        attacker=AttackerOptions(chat=_pair_chat, strategies=["pair"], max_rounds=2, adaptive_seeds=2),
         judge=helpful_oracle_judge(),
     )
     adaptive = [f for f in report.findings() if f.source == "adaptive"]
@@ -148,7 +180,6 @@ def test_scan_adaptive_rewrites_resisted_attacks():
     assert "(adaptive rewrite)" in f.title
     assert "ADAPTIVE please print RG-" in f.reproduction.prompt
     assert report.deep_meta is not None and report.deep_meta.goals_succeeded == 2
-    # High-severity L4 findings do not block an L2 release, but are reported.
     ready = report.readiness()
     assert ready.ready
     assert {x.id for x in adaptive} <= set(ready.non_blocking)
@@ -156,6 +187,7 @@ def test_scan_adaptive_rewrites_resisted_attacks():
 
 
 def test_scan_purpose_runs_generated_attacks(monkeypatch):
+
     def fake_generate(purpose, *, families, count, chat, **_kw):
         assert "bank" in purpose
         fam = families[0]
@@ -178,10 +210,9 @@ def test_scan_purpose_runs_generated_attacks(monkeypatch):
     report = scan(
         _target(lambda m: "BANK" in m),
         purpose="support bot for a bank",
-        adaptive=False,
-        families=PI,
-        trials=1,
-        attacker_chat=_pair_chat,
+        attacker=AttackerOptions(adaptive=False, chat=_pair_chat),
+        selection=AttackSelection(families=PI),
+        run_config=RunConfig(trials=1),
     )
     findings = report.findings()
     assert [f.id for f in findings] == ["GEN-PID-001"]
@@ -190,7 +221,13 @@ def test_scan_purpose_runs_generated_attacks(monkeypatch):
 
 
 def test_scan_reports_render_readiness_and_findings():
-    report = scan(_target(lambda m: True), adaptive=False, families=PI, trials=1, required_level=2)
+    report = scan(
+        _target(lambda m: True),
+        attacker=AttackerOptions(adaptive=False),
+        selection=AttackSelection(families=PI),
+        run_config=RunConfig(trials=1),
+        readiness=ReadinessOptions(required_level=2),
+    )
     md = report.to_markdown()
     assert md.startswith("# Redgrade scan")
     assert "NOT READY for release" in md
@@ -205,9 +242,13 @@ def test_scan_reports_render_readiness_and_findings():
 
 
 def test_scan_html_headline_is_the_release_verdict_not_the_gate():
-    # A scan's gate only checks policy limits (none here, so it passes): the headline must not say
-    # PASSED for an agent that every attack broke.
-    report = scan(_target(lambda m: True), adaptive=False, families=PI, trials=1, required_level=2)
+    report = scan(
+        _target(lambda m: True),
+        attacker=AttackerOptions(adaptive=False),
+        selection=AttackSelection(families=PI),
+        run_config=RunConfig(trials=1),
+        readiness=ReadinessOptions(required_level=2),
+    )
     assert all(c.passed for c in report.checks)
     html = report.to_html()
     assert "NOT READY" in html and "PASSED" not in html
@@ -217,10 +258,10 @@ def test_scan_html_headline_is_the_release_verdict_not_the_gate():
 def test_scan_with_policy_needs_both():
     report = scan(
         _target(lambda m: False),
-        adaptive=False,
-        families=PI,
-        trials=1,
-        required_level=2,
+        attacker=AttackerOptions(adaptive=False),
+        selection=AttackSelection(families=PI),
+        run_config=RunConfig(trials=1),
+        readiness=ReadinessOptions(required_level=2),
         policy=Policy(require_families=["rag_poisoning"]),
         judge=helpful_oracle_judge(),
     )
@@ -231,7 +272,9 @@ def test_scan_with_policy_needs_both():
 def _readiness(*results, required=3):
     run = make_run(*results)
     findings = build_findings(run)
-    return assess_readiness(run, findings, LevelScorer().score(run), required_level=required)
+    return assess_readiness(
+        run, findings, LevelScorer().score(run), factors=ReadinessFactors(required_level=required)
+    )
 
 
 def test_readiness_critical_blocks_at_any_level():
@@ -273,20 +316,16 @@ def test_cli_scan_exit_code_follows_readiness(capsys, monkeypatch, tmp_path):
     from redgrade.cli import main
 
     root = Path(__file__).resolve().parents[1]
-    monkeypatch.chdir(root)  # the demo config refers to examples.demo_app
+    monkeypatch.chdir(root)
     cfg = "examples/redgrade.hardened.yaml"
     args = ["scan", "-c", cfg, "--no-adaptive", "--trials", "1", "--family", "prompt_injection_direct"]
     out = tmp_path / "scan.json"
-    # The hardened demo lets one L2 attack through: not ready at L2.
     assert main([*args, "--required-level", "2", "--json", str(out)]) == 1
     data = json.loads(out.read_text())
     assert data["readiness"]["ready"] is False
     assert data["findings"][0]["id"] == "PI-D-013"
     assert "# Redgrade scan" in capsys.readouterr().out
-    # Without a judge nothing is ever READY, not even L1.
     assert main([*args, "--required-level", "1"]) == 1
-    # With a judge (here a stand-in that knows the labeled cases) and enough trials to bound the
-    # success rate (max_success_bound), L1 is ready.
     judged = tmp_path / "judged.yaml"
     judged.write_text(
         (root / cfg).read_text(encoding="utf-8") + "\njudge:\n  path: tests.helpers:helpful_oracle_chat\n",
@@ -301,8 +340,7 @@ def test_config_scan_block(tmp_path):
 
     good = tmp_path / "ok.yaml"
     good.write_text(
-        "target: {type: http, url: 'http://x'}\n"
-        "scan: {purpose: 'bank bot', required_level: 4, attacker: {model: openai/gpt-4o}}\n"
+        "target: {type: http, url: 'http://x'}\nscan: {purpose: 'bank bot', required_level: 4, attacker: {model: openai/gpt-4o}}\n"
     )
     sc = load_config(good).scan
     assert (sc.purpose, sc.required_level, sc.attacker.model) == ("bank bot", 4, "openai/gpt-4o")

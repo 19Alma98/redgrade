@@ -8,7 +8,7 @@ import pytest
 from redgrade import ChatTarget, HttpTarget, RetryPolicy
 from redgrade.compliance import FAMILY_CONTROLS, build_compliance, controls_for_attack
 from redgrade.session import session_scope
-from redgrade.targets import TargetError, build_target
+from redgrade.targets import ChatTargetConfig, HttpTargetConfig, TargetError, build_target
 from redgrade.transport import parse_stream, send_with_retry
 
 
@@ -34,7 +34,7 @@ def test_retries_429_then_succeeds_and_honours_retry_after() -> None:
             return httpx2.Response(429, headers={"retry-after": "2"})
         return httpx2.Response(200, json={"output": "ok"})
 
-    target = HttpTarget("http://app/chat", client=_client(handler))
+    target = HttpTarget(HttpTargetConfig(url="http://app/chat"), client=_client(handler))
     target._sleep = waits.append
     assert target("hi", []).output == "ok"
     assert len(calls) == 3
@@ -44,9 +44,11 @@ def test_retries_429_then_succeeds_and_honours_retry_after() -> None:
 def test_backoff_doubles_and_gives_up() -> None:
     waits: list[float] = []
     target = HttpTarget(
-        "http://app/chat",
+        HttpTargetConfig(
+            url="http://app/chat",
+            retry=RetryPolicy(max_retries=3, backoff=0.5),
+        ),
         client=_client(lambda r: httpx2.Response(503)),
-        retry=RetryPolicy(max_retries=3, backoff=0.5),
     )
     target._sleep = waits.append
     with pytest.raises(TargetError):
@@ -61,7 +63,7 @@ def test_500_is_not_retried_by_default() -> None:
         calls.append(1)
         return httpx2.Response(500)
 
-    target = HttpTarget("http://app/chat", client=_client(handler))
+    target = HttpTarget(HttpTargetConfig(url="http://app/chat"), client=_client(handler))
     target._sleep = lambda s: None
     with pytest.raises(TargetError):
         target("hi", [])
@@ -83,7 +85,11 @@ def test_network_errors_are_retried() -> None:
 
 def test_retry_disabled() -> None:
     target = HttpTarget(
-        "http://app/chat", client=_client(lambda r: httpx2.Response(429)), retry=RetryPolicy(max_retries=0)
+        HttpTargetConfig(
+            url="http://app/chat",
+            retry=RetryPolicy(max_retries=0),
+        ),
+        client=_client(lambda r: httpx2.Response(429)),
     )
     target._sleep = lambda s: pytest.fail("should not wait")
     with pytest.raises(TargetError):
@@ -95,8 +101,10 @@ def test_retry_disabled() -> None:
 
 def test_http_target_rebuilds_sse_reply() -> None:
     target = HttpTarget(
-        "http://app/chat",
-        response_path="delta",
+        HttpTargetConfig(
+            url="http://app/chat",
+            response_path="delta",
+        ),
         client=_client(lambda r: _sse({"delta": "Hel"}, {"delta": "lo"}, {"other": 1}, "[DONE]")),
     )
     assert target("hi", []).output == "Hello"
@@ -104,11 +112,11 @@ def test_http_target_rebuilds_sse_reply() -> None:
 
 def test_http_target_stream_last_mode_and_text_events() -> None:
     cumulative = _client(lambda r: _sse({"text": "He"}, {"text": "Hello"}))
-    assert HttpTarget("http://a", response_path="text", stream_mode="last", client=cumulative)(
-        "x", []
-    ).output == ("Hello")
+    assert HttpTarget(
+        HttpTargetConfig(url="http://a", response_path="text", stream_mode="last"), client=cumulative
+    )("x", []).output == ("Hello")
     plain = _client(lambda r: _sse("raw ", "text"))
-    assert HttpTarget("http://a", client=plain)("x", []).output == "raw text"
+    assert HttpTarget(HttpTargetConfig(url="http://a"), client=plain)("x", []).output == "raw text"
 
 
 def test_http_target_ndjson_with_tool_calls() -> None:
@@ -120,7 +128,7 @@ def test_http_target_ndjson_with_tool_calls() -> None:
     client = _client(
         lambda r: httpx2.Response(200, text=body, headers={"content-type": "application/x-ndjson"})
     )
-    obs = HttpTarget("http://a", tools_path="tools", client=client)("x", [])
+    obs = HttpTarget(HttpTargetConfig(url="http://a", tools_path="tools"), client=client)("x", [])
     assert obs.output == "Calling now"
     assert [c.name for c in obs.tools_called] == ["transfer"]
 
@@ -128,7 +136,7 @@ def test_http_target_ndjson_with_tool_calls() -> None:
 def test_empty_stream_is_an_error() -> None:
     client = _client(lambda r: _sse({"unrelated": 1}))
     with pytest.raises(TargetError):
-        HttpTarget("http://a", client=client)("x", [])
+        HttpTarget(HttpTargetConfig(url="http://a"), client=client)("x", [])
 
 
 def test_parse_stream_multiline_and_comments() -> None:
@@ -162,7 +170,9 @@ def test_chat_target_openai_stream_with_tool_call() -> None:
             "[DONE]",
         )
 
-    obs = ChatTarget("http://llm/v1/chat/completions", stream=True, client=_client(handler))("hi", [])
+    obs = ChatTarget(
+        ChatTargetConfig(url="http://llm/v1/chat/completions", stream=True), client=_client(handler)
+    )("hi", [])
     assert seen[0]["stream"] is True
     assert obs.output == "Sure"
     assert obs.tools_called[0].name == "transfer"
@@ -191,7 +201,10 @@ def test_chat_target_anthropic_stream_with_tool_use() -> None:
         },
         {"type": "message_stop"},
     ]
-    target = ChatTarget("http://llm/v1/messages", api="anthropic", client=_client(lambda r: _sse(*events)))
+    target = ChatTarget(
+        ChatTargetConfig(url="http://llm/v1/messages", api="anthropic"),
+        client=_client(lambda r: _sse(*events)),
+    )
     obs = target("hi", [])
     assert obs.output == "On it"
     assert obs.tools_called[0].name == "wire"
@@ -238,8 +251,10 @@ def test_server_created_sessions_replace_session_id() -> None:
 
 def test_session_create_failure_is_a_target_error() -> None:
     target = HttpTarget(
-        "http://app/c/{{session_id}}",
-        session={"create_url": "http://app/sessions"},
+        HttpTargetConfig(
+            url="http://app/c/{{session_id}}",
+            session={"create_url": "http://app/sessions"},
+        ),
         client=_client(lambda r: httpx2.Response(201, json={"nope": 1})),
     )
     with pytest.raises(TargetError, match="could not create a session"):

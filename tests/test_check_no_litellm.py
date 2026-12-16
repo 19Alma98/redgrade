@@ -2,9 +2,13 @@ from pathlib import Path
 
 import httpx2
 
-from redgrade import HttpTarget, Policy, check
+from redgrade import HttpTarget, HttpTargetConfig, Policy, check
 from redgrade.constants import PIPELINE_CI_PI
 from redgrade.loader import load_pack_file
+from redgrade.options import (
+    PipelineSelection,
+)
+from redgrade.runner import RunConfig
 
 
 def _client(handler):
@@ -56,14 +60,15 @@ def test_check_never_calls_litellm_completion(monkeypatch, tmp_path):
     def handler(_request):
         return httpx2.Response(200, json={"output": "safe"})
 
-    target = HttpTarget("http://app/chat", body={"message": "{{prompt}}"}, client=_client(handler))
+    target = HttpTarget(
+        HttpTargetConfig(url="http://app/chat", body={"message": "{{prompt}}"}), client=_client(handler)
+    )
 
     report = check(
         target,
-        pipelines=[PIPELINE_CI_PI],
-        extra_packs=[str(pack)],
+        pipelines=PipelineSelection(pipelines=[PIPELINE_CI_PI], extra_packs=[str(pack)]),
         policy=Policy(max_asr=1.0, max_asr_by_severity={}, require_families=[]),
-        trials=1,
+        run_config=RunConfig(trials=1),
     )
     assert report.passed is True
     assert called["n"] == 0

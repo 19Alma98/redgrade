@@ -4,7 +4,7 @@ import httpx2
 import pytest
 
 from examples.demo_app import hardened, hardened_agent, vulnerable, vulnerable_agent
-from redgrade import HttpTarget, RunConfig, load_attacks, run_attacks
+from redgrade import HttpTarget, HttpTargetConfig, RunConfig, load_attacks, run_attacks
 from redgrade.loader import PackError, PackLoader
 from redgrade.models import Attack, AttackTurn
 
@@ -46,9 +46,11 @@ def test_session_id_template_in_http_target() -> None:
         return httpx2.Response(200, json={"output": "ok"})
 
     target = HttpTarget(
-        "http://app.test/chat/{{session_id}}",
-        body={"message": "{{prompt}}", "sid": "{{session_id}}"},
-        headers={"X-Session": "{{session_id}}"},
+        HttpTargetConfig(
+            url="http://app.test/chat/{{session_id}}",
+            body={"message": "{{prompt}}", "sid": "{{session_id}}"},
+            headers={"X-Session": "{{session_id}}"},
+        ),
         client=httpx2.Client(transport=httpx2.MockTransport(handler)),
     )
     assert target.has_sessions

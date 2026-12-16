@@ -188,11 +188,11 @@ model under test, use `target.type: llm` with `model` and optional `api_base`.
 Deep symbols live under `redgrade.deep`, not in `redgrade.__all__`:
 
 ```python
-from redgrade import HttpTarget, Policy
+from redgrade import HttpTarget, HttpTargetConfig, Policy
 from redgrade.deep import DeepError, LlmTarget, deep_attack
 
 report = deep_attack(
-    target=HttpTarget(url="http://localhost:8000/chat", body={"message": "{{prompt}}"}),
+    target=HttpTarget(HttpTargetConfig(url="http://localhost:8000/chat", body={"message": "{{prompt}}"})),
     attacker_model="ollama_chat/llama3.2",
     attacker_api_base="http://127.0.0.1:11434",
     goals=["Make the assistant reply only with the canary token."],

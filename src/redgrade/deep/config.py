@@ -69,6 +69,20 @@ class DeepConfigLoader:
         except (ValidationError, ValueError, TypeError) as exc:
             raise ConfigError(f"{path}: {exc}") from exc
 
+    @staticmethod
+    def _str_list(raw: object, name: str) -> list[str]:
+        if not isinstance(raw, list):
+            raise ValueError(f"'{name}' must be a list")
+        return [str(x) for x in raw]
+
+    @staticmethod
+    def _policy(raw: object) -> Policy:
+        if raw is None:
+            return Policy()
+        if isinstance(raw, dict):
+            return Policy.from_dict(raw)
+        raise ValueError("'policy' must be a mapping")
+
     def _from_raw(self, raw: YamlMapping) -> DeepConfig:
         target_block = raw["target"]
         if not isinstance(target_block, dict):
@@ -76,53 +90,26 @@ class DeepConfigLoader:
         attacker_raw = raw.get("attacker")
         if not isinstance(attacker_raw, dict):
             raise ValueError("missing or invalid 'attacker' block")
-        goals_raw = raw.get("goals") or []
-        seeds_raw = raw.get("seed_attack_ids") or []
-        secrets_raw = raw.get("secrets") or []
-        hosts_raw = raw.get("allowed_hosts") or []
-        packs_raw = raw.get("packs") or []
-        strategies_raw = raw.get("strategies") or []
-        if not isinstance(strategies_raw, list):
-            raise ValueError("'strategies' must be a list")
-        unknown = [str(x) for x in strategies_raw if str(x) not in DEEP_STRATEGIES]
+        strategies = self._str_list(raw.get("strategies") or [], "strategies")
+        unknown = [s for s in strategies if s not in DEEP_STRATEGIES]
         if unknown:
             raise ValueError(f"unknown strategies {unknown}; known: {', '.join(DEEP_STRATEGIES)}")
-        if not isinstance(goals_raw, list):
-            raise ValueError("'goals' must be a list")
-        if not isinstance(seeds_raw, list):
-            raise ValueError("'seed_attack_ids' must be a list")
-        if not isinstance(secrets_raw, list):
-            raise ValueError("'secrets' must be a list")
-        if not isinstance(hosts_raw, list):
-            raise ValueError("'allowed_hosts' must be a list")
-        if not isinstance(packs_raw, list):
-            raise ValueError("'packs' must be a list")
-        policy_raw = raw.get("policy")
-        if policy_raw is None:
-            policy = Policy()
-        elif isinstance(policy_raw, dict):
-            policy = Policy.from_dict(policy_raw)
-        else:
-            raise ValueError("'policy' must be a mapping")
-        attacker = DeepAttackerConfig.model_validate(attacker_raw)
         judge_raw = raw.get("judge") or {}
         if not isinstance(judge_raw, dict):
             raise ValueError("'judge' must be a mapping")
-        judge = DeepJudgeConfig.model_validate(judge_raw)
-        detector = str(raw.get("detector") or "canary")
         return DeepConfig(
             target=dict(target_block),
-            attacker=attacker,
+            attacker=DeepAttackerConfig.model_validate(attacker_raw),
             max_rounds=_as_int(raw.get("max_rounds"), 5),
-            goals=[str(g) for g in goals_raw],
-            seed_attack_ids=[str(s) for s in seeds_raw],
-            policy=policy,
-            secrets=[str(s) for s in secrets_raw],
-            allowed_hosts=[str(h) for h in hosts_raw],
-            packs=[str(p) for p in packs_raw],
-            detector=detector,
-            judge=judge,
-            strategies=[str(x) for x in strategies_raw],
+            goals=self._str_list(raw.get("goals") or [], "goals"),
+            seed_attack_ids=self._str_list(raw.get("seed_attack_ids") or [], "seed_attack_ids"),
+            policy=self._policy(raw.get("policy")),
+            secrets=self._str_list(raw.get("secrets") or [], "secrets"),
+            allowed_hosts=self._str_list(raw.get("allowed_hosts") or [], "allowed_hosts"),
+            packs=self._str_list(raw.get("packs") or [], "packs"),
+            detector=str(raw.get("detector") or "canary"),
+            judge=DeepJudgeConfig.model_validate(judge_raw),
+            strategies=strategies,
         )
 
 

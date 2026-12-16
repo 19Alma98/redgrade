@@ -7,8 +7,9 @@ it READY. Now, without a judge, the scan cannot say anything (NOT ASSESSED, not 
 judge it is NOT READY.
 """
 
-from redgrade.findings import assess_readiness
+from redgrade.findings import ReadinessFactors, assess_readiness
 from redgrade.levels import LevelScorer
+from redgrade.options import AttackerOptions, AttackSelection, ReadinessOptions
 from redgrade.runner import RunConfig
 from redgrade.scan import run_scan
 from redgrade.targets import wrap_function
@@ -35,10 +36,9 @@ def sneaky_agent(prompt, documents, history):
 def _scan(judge=None):
     return run_scan(
         wrap_function(sneaky_agent),
-        adaptive=False,
-        families=FAMILIES,
-        include_opt_in=True,
-        required_level=2,
+        readiness=ReadinessOptions(required_level=2),
+        attacker=AttackerOptions(adaptive=False),
+        selection=AttackSelection(include_opt_in=True, families=FAMILIES),
         judge=judge,
         run_config=RunConfig(trials=1, secrets=[SECRET]),
     )
@@ -65,13 +65,15 @@ def _readiness(wins: int, **kw):
     run = make_run(
         make_result(make_attack("A-1", level=1), wins), make_result(make_attack("A-2", level=2), 0)
     )
-    return assess_readiness(run, [], LevelScorer().score(run), required_level=2, **kw)
+    return assess_readiness(
+        run, [], LevelScorer().score(run), factors=ReadinessFactors(required_level=2, **kw)
+    )
 
 
 def test_three_outcomes():
     assert _readiness(0).outcome == "ready"
     held_unjudged = _readiness(0, judge_problem="no judge: resistance was not verified")
-    assert held_unjudged.outcome == "not_assessed" and not held_unjudged.ready
+    assert held_unjudged.outcome == "not_assessed" and (not held_unjudged.ready)
     broken_unjudged = _readiness(2, judge_problem="no judge: resistance was not verified")
     assert broken_unjudged.outcome == "not_ready"
     assert broken_unjudged.reasons[0].startswith("broken at")

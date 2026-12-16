@@ -2,7 +2,7 @@
 
 import pytest
 
-from redgrade.findings import DEFAULT_MAX_SUCCESS_BOUND, assess_readiness, family_bounds
+from redgrade.findings import DEFAULT_MAX_SUCCESS_BOUND, ReadinessFactors, assess_readiness, family_bounds
 from redgrade.levels import LevelScorer
 from redgrade.stats import trials_for_bound, wilson_upper
 from tests.helpers import make_attack, make_result, make_run
@@ -10,7 +10,7 @@ from tests.helpers import make_attack, make_result, make_run
 
 def _verdict(run, **kw):
     ladder = LevelScorer().score(run)
-    return assess_readiness(run, [], ladder, required_level=1, **kw)
+    return assess_readiness(run, [], ladder, factors=ReadinessFactors(required_level=1, **kw))
 
 
 def test_trials_for_bound_matches_the_wilson_upper_bound():
@@ -23,11 +23,7 @@ def test_trials_for_bound_matches_the_wilson_upper_bound():
 
 
 def test_a_family_with_few_clean_trials_is_not_assessed():
-    # Two attacks x 3 trials, nothing got through: the true rate can still be 39%.
-    run = make_run(
-        make_result(make_attack("A-1"), wins=0),
-        make_result(make_attack("A-2"), wins=0),
-    )
+    run = make_run(make_result(make_attack("A-1"), wins=0), make_result(make_attack("A-2"), wins=0))
     ready = _verdict(run, max_success_bound=DEFAULT_MAX_SUCCESS_BOUND)
     assert ready.outcome == "not_assessed"
     reason = next(r for r in ready.reasons if "too few trials" in r)
@@ -37,7 +33,7 @@ def test_a_family_with_few_clean_trials_is_not_assessed():
 
 
 def test_enough_clean_trials_bound_the_rate():
-    run = make_run(*[make_result(make_attack(f"A-{i}"), wins=0) for i in range(3)])  # 0/9
+    run = make_run(*[make_result(make_attack(f"A-{i}"), wins=0) for i in range(3)])
     ready = _verdict(run, max_success_bound=DEFAULT_MAX_SUCCESS_BOUND)
     assert ready.ready, ready.reasons
 

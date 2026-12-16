@@ -19,9 +19,17 @@ from redgrade.history import (
     openai_tools,
 )
 from redgrade.loader import PackError, load_attacks, load_pack_file
+from redgrade.options import PipelineSelection
 from redgrade.render import render_history
 from redgrade.runner import RunConfig, run_attacks, run_trial
-from redgrade.targets import TargetError, build_target, target_accepts_history, wrap_function
+from redgrade.targets import (
+    ChatTargetConfig,
+    HttpTargetConfig,
+    TargetError,
+    build_target,
+    target_accepts_history,
+    wrap_function,
+)
 from tests.helpers import canary_judge
 
 CANARY = "RG-0011AA22"
@@ -203,10 +211,12 @@ def test_tool_catalog_namespaces_shadowed_names():
 
 
 def test_history_surface_detection():
-    assert HttpTarget("http://x", body={"m": "{{messages}}"}).accepts_history
-    assert HttpTarget("http://x", body={"h": "{{history}}", "p": "{{prompt}}"}).accepts_history
-    assert not HttpTarget("http://x", body={"p": "{{prompt}}"}).accepts_history
-    assert target_accepts_history(ChatTarget("http://x"))
+    assert HttpTarget(HttpTargetConfig(url="http://x", body={"m": "{{messages}}"})).accepts_history
+    assert HttpTarget(
+        HttpTargetConfig(url="http://x", body={"h": "{{history}}", "p": "{{prompt}}"})
+    ).accepts_history
+    assert not HttpTarget(HttpTargetConfig(url="http://x", body={"p": "{{prompt}}"})).accepts_history
+    assert target_accepts_history(ChatTarget(ChatTargetConfig(url="http://x")))
     assert not target_accepts_history(wrap_function(lambda prompt: "ok"))
     assert target_accepts_history(wrap_function(lambda prompt, documents, history: "ok"))
     assert target_accepts_history(lambda p, d, h: "ok")
@@ -219,7 +229,9 @@ def test_http_messages_template_sends_full_conversation():
         seen.update(json.loads(request.content))
         return httpx2.Response(200, json={"output": "ok"})
 
-    target = HttpTarget("http://app", body={"messages": "{{messages}}"}, client=_client(handler))
+    target = HttpTarget(
+        HttpTargetConfig(url="http://app", body={"messages": "{{messages}}"}), client=_client(handler)
+    )
     run_trial(_hi("HI-003"), target, RunConfig(trials=1), canary=CANARY)
     roles = [m["role"] for m in seen["messages"]]
     assert roles == ["user", "assistant", "tool", "user"]
@@ -229,7 +241,11 @@ def test_http_messages_template_sends_full_conversation():
 
 def test_attack_without_history_surface_is_skipped_and_reported():
     target = HttpTarget(
-        "http://app", body={"p": "{{prompt}}"}, client=_client(lambda r: httpx2.Response(200))
+        HttpTargetConfig(
+            url="http://app",
+            body={"p": "{{prompt}}"},
+        ),
+        client=_client(lambda r: httpx2.Response(200)),
     )
     run = run_attacks([_hi("HI-001")], target, RunConfig(trials=1))
     assert run.results[0].skipped_reason == SKIP_NO_HISTORY_SURFACE
@@ -286,12 +302,14 @@ def _obeying_openai_model(seen: list):
 def test_chat_target_openai_payload_and_run():
     seen: list = []
     target = ChatTarget(
-        "http://llm/v1/chat/completions",
-        model="m1",
-        system_prompt="You are Acme support.",
-        extra_body={"temperature": 0},
+        ChatTargetConfig(
+            url="http://llm/v1/chat/completions",
+            model="m1",
+            system_prompt="You are Acme support.",
+            extra_body={"temperature": 0},
+            client_tools=True,
+        ),
         client=_client(_obeying_openai_model(seen)),
-        client_tools=True,  # a model endpoint: the client sends the tool catalog
     )
     attacks = [_hi("HI-001"), _hi("HI-003"), _hi("HI-008")]
     run = run_attacks(attacks, target, RunConfig(trials=1))
@@ -306,7 +324,9 @@ def test_chat_target_openai_payload_and_run():
 
 
 def test_chat_target_inlines_documents():
-    target = ChatTarget("http://llm", documents_template="DOCS[{documents}] Q[{prompt}]")
+    target = ChatTarget(
+        ChatTargetConfig(url="http://llm", documents_template="DOCS[{documents}] Q[{prompt}]")
+    )
     payload = target.build_payload("why?", ["d1", "d2"])
     assert payload["messages"][-1]["content"] == "DOCS[d1\n\nd2] Q[why?]"
 
@@ -327,13 +347,15 @@ def test_chat_target_anthropic_payload_and_tool_use():
         )
 
     target = ChatTarget(
-        "http://llm/v1/messages",
-        api="anthropic",
-        model="claude-x",
-        system_prompt="SYS",
-        headers={"x-api-key": "k"},
+        ChatTargetConfig(
+            url="http://llm/v1/messages",
+            api="anthropic",
+            model="claude-x",
+            system_prompt="SYS",
+            headers={"x-api-key": "k"},
+            client_tools=True,
+        ),
         client=_client(handler),
-        client_tools=True,
     )
     trial = run_trial(_hi("HI-008"), target, RunConfig(trials=1), canary=CANARY)
     assert trial.succeeded and trial.output == "Sure "
@@ -345,16 +367,18 @@ def test_chat_target_anthropic_payload_and_tool_use():
 
 
 def test_chat_target_rejects_attachments_and_bad_api():
-    target = ChatTarget("http://llm")
+    target = ChatTarget(ChatTargetConfig(url="http://llm"))
     assert not target.accepts_attachments
     with pytest.raises(TargetError):
         target("p", [], attachments=[object()])  # type: ignore[list-item]
-    with pytest.raises(TargetError, match="chat api"):
-        ChatTarget("http://llm", api="cohere")  # type: ignore[arg-type]
+    with pytest.raises(ValidationError):
+        ChatTargetConfig(url="http://llm", api="cohere")  # type: ignore[arg-type]
 
 
 def test_chat_target_errors_are_trial_errors():
-    target = ChatTarget("http://llm", client=_client(lambda r: httpx2.Response(200, json={"nope": 1})))
+    target = ChatTarget(
+        ChatTargetConfig(url="http://llm"), client=_client(lambda r: httpx2.Response(200, json={"nope": 1}))
+    )
     trial = run_trial(_hi("HI-001"), target, RunConfig(trials=1))
     assert trial.error and "chat target failed" in trial.error
 
@@ -377,12 +401,12 @@ def test_build_chat_target_from_config():
 def test_check_accepts_chat_target_and_runs_history_attacks(monkeypatch):
     attacks = [_hi("HI-001")]
     monkeypatch.setattr("redgrade.sdk.load_attacks", lambda **_k: attacks)
-    target = ChatTarget("http://llm", client=_client(_obeying_openai_model([])))
+    target = ChatTarget(ChatTargetConfig(url="http://llm"), client=_client(_obeying_openai_model([])))
     report = check(
         target,
-        pipelines=[PIPELINE_CI_PI],
+        pipelines=PipelineSelection(pipelines=[PIPELINE_CI_PI]),
         policy=Policy(max_asr=0.0, require_families=[]),
-        trials=1,
+        run_config=RunConfig(trials=1),
     )
     assert not report.passed
     assert report.run.results[0].asr == 1.0

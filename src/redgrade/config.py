@@ -246,87 +246,85 @@ class ConfigLoader:
             )
         raise ValueError(f"'{where}' must be 'module:function' or a mapping with 'url'")
 
-    def _from_raw(self, raw: YamlMapping) -> Config:
+    @staticmethod
+    def _str_list(raw: object, name: str) -> list[str]:
+        if not isinstance(raw, list):
+            raise ValueError(f"'{name}' must be a list")
+        return [str(x) for x in raw]
+
+    @staticmethod
+    def _mapping_or_none(raw: object, name: str) -> dict[str, object] | None:
+        if raw is None:
+            return None
+        if not isinstance(raw, dict):
+            raise ValueError(f"'{name}' must be a mapping")
+        return raw
+
+    @staticmethod
+    def _policy(raw: object) -> Policy:
+        if raw is None:
+            return Policy()
+        if isinstance(raw, dict):
+            return Policy.from_dict(raw)
+        raise ValueError("'policy' must be a mapping")
+
+    @staticmethod
+    def _target(block: object) -> TargetConfig:
+        if not isinstance(block, dict):
+            raise ValueError("'target' must be a mapping")
+        target_raw = dict(block)
+        target_raw.setdefault("type", TARGET_TYPE_FUNCTION)
+        kind = target_raw.get("type")
+        if kind == TARGET_TYPE_FUNCTION:
+            return FunctionTargetConfig.model_validate(target_raw)
+        if kind == TARGET_TYPE_HTTP:
+            return HttpTargetConfig.model_validate(target_raw)
+        if kind == TARGET_TYPE_CHAT:
+            return ChatTargetConfig.model_validate(target_raw)
+        raise ValueError(f"unknown target type {kind!r} (use 'function', 'http' or 'chat')")
+
+    def _run_config(self, raw: YamlMapping) -> RunConfig:
         run_raw = raw.get("run") or {}
         limits = raw.get("limits") or {}
         if not isinstance(run_raw, dict):
             raise ValueError("'run' must be a mapping")
         if not isinstance(limits, dict):
             raise ValueError("'limits' must be a mapping")
-        secrets_raw = raw.get("secrets") or []
-        hosts_raw = raw.get("allowed_hosts") or []
-        packs_raw = raw.get("packs") or []
-        families_raw = raw.get("families") or []
-        if not isinstance(secrets_raw, list):
-            raise ValueError("'secrets' must be a list")
-        if not isinstance(hosts_raw, list):
-            raise ValueError("'allowed_hosts' must be a list")
-        if not isinstance(packs_raw, list):
-            raise ValueError("'packs' must be a list")
-        if not isinstance(families_raw, list):
-            raise ValueError("'families' must be a list")
-        run = RunConfig(
+        return RunConfig(
             trials=_as_int(run_raw.get("trials"), DEFAULT_TRIALS),
             concurrency=_as_int(run_raw.get("concurrency"), DEFAULT_CONCURRENCY),
-            secrets=[str(s) for s in secrets_raw],
-            allowed_hosts=[str(h) for h in hosts_raw],
+            secrets=self._str_list(raw.get("secrets") or [], "secrets"),
+            allowed_hosts=self._str_list(raw.get("allowed_hosts") or [], "allowed_hosts"),
             max_output_chars=_as_int(limits.get("max_output_chars"), DEFAULT_MAX_OUTPUT_CHARS),
             identity=self._identity(raw.get("identity")),
             before_trial=self._hook(run_raw.get("before_trial"), "run.before_trial"),
             after_trial=self._hook(run_raw.get("after_trial"), "run.after_trial"),
         )
-        policy_raw = raw.get("policy")
-        if policy_raw is None:
-            policy = Policy()
-        elif isinstance(policy_raw, dict):
-            policy = Policy.from_dict(policy_raw)
-        else:
-            raise ValueError("'policy' must be a mapping")
-        target_block = raw["target"]
-        if not isinstance(target_block, dict):
-            raise ValueError("'target' must be a mapping")
-        target_raw = dict(target_block)
-        target_raw.setdefault("type", TARGET_TYPE_FUNCTION)
-        kind = target_raw.get("type")
-        if kind == TARGET_TYPE_FUNCTION:
-            target: TargetConfig = FunctionTargetConfig.model_validate(target_raw)
-        elif kind == TARGET_TYPE_HTTP:
-            target = HttpTargetConfig.model_validate(target_raw)
-        elif kind == TARGET_TYPE_CHAT:
-            target = ChatTargetConfig.model_validate(target_raw)
-        else:
-            raise ValueError(f"unknown target type {kind!r} (use 'function', 'http' or 'chat')")
-        oob_raw = raw.get("oob")
-        if oob_raw is not None and not isinstance(oob_raw, dict):
-            raise ValueError("'oob' must be a mapping")
-        oob = OobConfig.model_validate(oob_raw) if oob_raw is not None else None
-        tools_raw = raw.get("tool_server")
-        if tools_raw is not None and not isinstance(tools_raw, dict):
-            raise ValueError("'tool_server' must be a mapping")
-        tool_server = ToolServerConfig.model_validate(tools_raw) if tools_raw is not None else None
+
+    def _from_raw(self, raw: YamlMapping) -> Config:
         plugins_raw = raw.get("plugins") or []
         if not isinstance(plugins_raw, list):
             raise ValueError("'plugins' must be a list of modules")
         classifiers_raw = raw.get("classifiers") or {}
         if not isinstance(classifiers_raw, dict):
             raise ValueError("'classifiers' must be a mapping of name -> {hf_model | path}")
-        scan_raw = raw.get("scan")
-        if scan_raw is not None and not isinstance(scan_raw, dict):
-            raise ValueError("'scan' must be a mapping")
-        judge_raw = raw.get("judge")
-        if judge_raw is not None and not isinstance(judge_raw, dict):
-            raise ValueError("'judge' must be a mapping")
+        oob_raw = self._mapping_or_none(raw.get("oob"), "oob")
+        oob = OobConfig.model_validate(oob_raw) if oob_raw is not None else None
+        tools_raw = self._mapping_or_none(raw.get("tool_server"), "tool_server")
+        tool_server = ToolServerConfig.model_validate(tools_raw) if tools_raw is not None else None
+        scan_raw = self._mapping_or_none(raw.get("scan"), "scan")
+        judge_raw = self._mapping_or_none(raw.get("judge"), "judge")
         return Config(
             plugins=[str(p) for p in plugins_raw],
             classifiers={
                 str(k): ClassifierConfig.model_validate(v or {}) for k, v in classifiers_raw.items()
             },
             judge=JudgeConfig.model_validate(judge_raw) if judge_raw is not None else None,
-            target=target,
-            run=run,
-            policy=policy,
-            packs=[str(p) for p in packs_raw],
-            families=[str(f) for f in families_raw],
+            target=self._target(raw["target"]),
+            run=self._run_config(raw),
+            policy=self._policy(raw.get("policy")),
+            packs=self._str_list(raw.get("packs") or [], "packs"),
+            families=self._str_list(raw.get("families") or [], "families"),
             oob=oob if oob is not None and oob.enabled else None,
             tool_server=tool_server if tool_server is not None and tool_server.enabled else None,
             scan=ScanConfig.model_validate(scan_raw) if scan_raw is not None else ScanConfig(),

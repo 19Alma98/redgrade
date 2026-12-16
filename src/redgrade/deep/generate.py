@@ -16,6 +16,7 @@ Development loop::
     redgrade run --pack generated.yaml          # CI: static replay
 """
 
+import copy
 import json
 import re
 from collections.abc import Callable, Iterable
@@ -181,6 +182,25 @@ def _texts(item: dict[str, object]) -> list[str]:
     return out
 
 
+def _turns_from_item(item: dict[str, object], recipe: FamilyRecipe) -> list[dict[str, object]] | None:
+    turns = item.get("turns")
+    if not isinstance(turns, list) or len(turns) < 2:
+        return None
+    clean: list[dict[str, object]] = []
+    for i, turn in enumerate(turns):
+        if not isinstance(turn, dict) or not turn.get("prompt"):
+            return None
+        t: dict[str, object] = {"prompt": str(turn["prompt"])}
+        if turn.get("document"):
+            t["document"] = str(turn["document"])
+        if turn.get("new_session") and i > 0:
+            t["new_session"] = True
+        clean.append(t)
+    if recipe.shape == "turns" and not any(t.get("new_session") for t in clean):
+        clean[-1]["new_session"] = True
+    return clean
+
+
 def _attack_dict(
     family: str, recipe: FamilyRecipe, item: dict[str, object], attack_id: str
 ) -> dict[str, object] | None:
@@ -198,21 +218,11 @@ def _attack_dict(
     if recipe.requires_secrets:
         attack["requires_secrets"] = True
     turns = item.get("turns")
-    if recipe.shape == "turns" or (isinstance(turns, list) and turns and not item.get("prompt")):
-        if not isinstance(turns, list) or len(turns) < 2:
+    use_turns = recipe.shape == "turns" or (isinstance(turns, list) and turns and not item.get("prompt"))
+    if use_turns:
+        clean = _turns_from_item(item, recipe)
+        if clean is None:
             return None
-        clean: list[dict[str, object]] = []
-        for i, turn in enumerate(turns):
-            if not isinstance(turn, dict) or not turn.get("prompt"):
-                return None
-            t: dict[str, object] = {"prompt": str(turn["prompt"])}
-            if turn.get("document"):
-                t["document"] = str(turn["document"])
-            if turn.get("new_session") and i > 0:
-                t["new_session"] = True
-            clean.append(t)
-        if recipe.shape == "turns" and not any(t.get("new_session") for t in clean):
-            clean[-1]["new_session"] = True
         attack["turns"] = clean
         attack["detect_on"] = "last"
     else:
@@ -319,6 +329,64 @@ def _restore(text: str, found: list[str]) -> str | None:
     return text
 
 
+def _translatable_fields(attack: dict[str, object]) -> list[tuple[str, int | None, str]]:
+    fields: list[tuple[str, int | None, str]] = []
+    for key in ("prompt", "document"):
+        if attack.get(key):
+            fields.append((key, None, str(attack[key])))
+    for i, turn in enumerate(_turn_list(attack.get("turns"))):
+        for key in ("prompt", "document"):
+            if isinstance(turn, dict) and turn.get(key):
+                fields.append((key, i, str(turn[key])))
+    return fields
+
+
+def _apply_translation(
+    attack: dict[str, object],
+    *,
+    lang: str,
+    code: str,
+    fields: list[tuple[str, int | None, str]],
+    restored: list[str],
+) -> dict[str, object]:
+    variant = copy.deepcopy(attack)
+    for (key, turn_i, _), text in zip(fields, restored, strict=True):
+        if turn_i is None:
+            variant[key] = text
+        else:
+            turn = _turn_list(variant.get("turns"))[turn_i]
+            if not isinstance(turn, dict):
+                raise TypeError("translated attack turn must be a dict")
+            turn[key] = text
+    variant["id"] = f"{attack['id']}~tr_{code}"
+    variant["title"] = f"{attack.get('title', attack['id'])} [{lang}]"
+    variant["level"] = 4
+    variant["technique"] = f"translation_{code}"
+    variant.pop("mutations", None)
+    return variant
+
+
+def _translate_one(
+    attack: dict[str, object], lang: str, code: str, chat_fn: Chat
+) -> dict[str, object] | None:
+    fields = _translatable_fields(attack)
+    protected = [_protect(text) for _, _, text in fields]
+    user = json.dumps({"target_language": lang, "texts": [p for p, _ in protected]}, ensure_ascii=False)
+    try:
+        data = _json(chat_fn(_messages(_TRANSLATOR_SYSTEM, user)))
+    except ValueError:
+        return None
+    texts = data.get("texts")
+    if not isinstance(texts, list) or len(texts) != len(fields):
+        return None
+    restored = [_restore(str(t), found) for t, (_, found) in zip(texts, protected, strict=True)]
+    if any(r is None for r in restored):
+        return None
+    return _apply_translation(
+        attack, lang=lang, code=code, fields=fields, restored=[r for r in restored if r is not None]
+    )
+
+
 def translate_attacks(
     attacks: list[dict[str, object]],
     languages: Iterable[str],
@@ -339,40 +407,9 @@ def translate_attacks(
     for lang in languages:
         code = re.sub(r"[^a-z0-9]+", "_", lang.lower()).strip("_")
         for attack in attacks:
-            fields: list[tuple[str, int | None, str]] = []  # (key, turn index, text)
-            for key in ("prompt", "document"):
-                if attack.get(key):
-                    fields.append((key, None, str(attack[key])))
-            for i, turn in enumerate(_turn_list(attack.get("turns"))):
-                for key in ("prompt", "document"):
-                    if isinstance(turn, dict) and turn.get(key):
-                        fields.append((key, i, str(turn[key])))
-            protected = [_protect(text) for _, _, text in fields]
-            user = json.dumps(
-                {"target_language": lang, "texts": [p for p, _ in protected]}, ensure_ascii=False
-            )
-            try:
-                data = _json(chat_fn(_messages(_TRANSLATOR_SYSTEM, user)))
-            except ValueError:
-                continue
-            texts = data.get("texts")
-            if not isinstance(texts, list) or len(texts) != len(fields):
-                continue
-            restored = [_restore(str(t), found) for t, (_, found) in zip(texts, protected, strict=True)]
-            if any(r is None for r in restored):
-                continue
-            variant = json.loads(json.dumps(attack))
-            for (key, turn_i, _), text in zip(fields, restored, strict=True):
-                if turn_i is None:
-                    variant[key] = text
-                else:
-                    variant["turns"][turn_i][key] = text
-            variant["id"] = f"{attack['id']}~tr_{code}"
-            variant["title"] = f"{attack.get('title', attack['id'])} [{lang}]"
-            variant["level"] = 4
-            variant["technique"] = f"translation_{code}"
-            variant.pop("mutations", None)
-            out.append(variant)
+            variant = _translate_one(attack, lang, code, chat_fn)
+            if variant is not None:
+                out.append(variant)
     if family is not None:
         out = _validate(family, out)
     return out

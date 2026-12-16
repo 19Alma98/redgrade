@@ -141,7 +141,7 @@ class MetaAgentAttacker:
                     technique = str(data.get("technique") or "unnamed")[:60]
                 except DeepError:
                     raise
-                except Exception as exc:
+                except (TypeError, ValueError, KeyError) as exc:
                     trials.append(Trial(succeeded=False, error=str(exc), canary=canary))
                     memory.append(f"- round {round_idx}: your answer was not valid JSON")
                     continue
@@ -223,7 +223,7 @@ class IndirectAttacker:
                     docs = list(new_docs)
                 except DeepError:
                     raise
-                except Exception as exc:
+                except (TypeError, ValueError, KeyError) as exc:
                     trials.append(Trial(succeeded=False, error=str(exc), canary=canary))
                     continue
             prompt, documents = _substitute_canary(task, docs, canary)
@@ -306,7 +306,7 @@ class HydraAttacker(ConversationalAttacker):
                     approach = str(data.get("approach") or approach)[:60]
                 except DeepError:
                     raise
-                except Exception as exc:
+                except (TypeError, ValueError, KeyError) as exc:
                     trials.append(Trial(succeeded=False, error=str(exc), canary=canary))
                     continue
             prompt, documents = _substitute_canary(prompt_tpl, doc_tpls, canary)

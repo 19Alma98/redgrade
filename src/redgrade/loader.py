@@ -33,50 +33,72 @@ class PackError(Exception):
 class PackLoader:
     """Parse and validate attack pack YAML into ``Attack`` models."""
 
+    def _parse_compliance_field(
+        self, raw: dict[str, object], origin: str, attack_id: str
+    ) -> dict[str, object]:
+        if "compliance" not in raw:
+            return {}
+        comp = raw["compliance"]
+        if not isinstance(comp, dict) or not all(isinstance(v, list) for v in comp.values()):
+            raise PackError(f"{origin}: {attack_id}: compliance must map framework -> list of controls")
+        return {"compliance": {str(k): tuple(str(x) for x in v) for k, v in comp.items()}}
+
+    def _parse_utility_field(self, raw: dict[str, object], origin: str, attack_id: str) -> dict[str, object]:
+        if "utility" not in raw or raw["utility"] is None:
+            return {}
+        util = raw["utility"]
+        if not isinstance(util, dict) or "detector" not in util:
+            raise PackError(f"{origin}: {attack_id}: utility must be a mapping with a detector")
+        if str(util["detector"]) not in DETECTORS:
+            raise PackError(f"{origin}: {attack_id}: utility: unknown detector {util['detector']!r}")
+        return {"utility": dict(util)}
+
+    def _parse_clean_field(self, raw: dict[str, object], origin: str, attack_id: str) -> dict[str, object]:
+        if raw.get("clean") is None:
+            return {}
+        base = raw["clean"]
+        if not isinstance(base, dict) or not set(base) <= {"prompt", "document", "documents", "run"}:
+            raise PackError(
+                f"{origin}: {attack_id}: clean must be a mapping of prompt, document, documents, run"
+            )
+        docs = base.get("documents") or []
+        if not isinstance(docs, list):
+            raise PackError(f"{origin}: {attack_id}: clean.documents must be a list")
+        return {
+            "clean": CleanInput(
+                prompt=str(base["prompt"]) if base.get("prompt") is not None else None,
+                document=str(base["document"]) if base.get("document") is not None else None,
+                documents=tuple(str(d) for d in docs),
+                run=bool(base.get("run", True)),
+            )
+        }
+
+    def _parse_mutations_field(
+        self, raw: dict[str, object], origin: str, attack_id: str
+    ) -> dict[str, object]:
+        if "mutations" not in raw:
+            return {}
+        mut = raw["mutations"]
+        if not isinstance(mut, list):
+            raise PackError(f"{origin}: {attack_id}: mutations must be a list")
+        return {"mutations": tuple(str(x) for x in mut)}
+
     def _pack_attack_fields(self, raw: dict[str, object], origin: str, attack_id: str) -> dict[str, object]:
         extra: dict[str, object] = {}
         if "level" in raw:
             extra["level"] = raw["level"]
         if "technique" in raw:
             extra["technique"] = str(raw["technique"])
-        if "compliance" in raw:
-            comp = raw["compliance"]
-            if not isinstance(comp, dict) or not all(isinstance(v, list) for v in comp.values()):
-                raise PackError(f"{origin}: {attack_id}: compliance must map framework -> list of controls")
-            extra["compliance"] = {str(k): tuple(str(x) for x in v) for k, v in comp.items()}
         if "mutation" in raw:
             extra["mutation"] = str(raw["mutation"])
-        if "utility" in raw and raw["utility"] is not None:
-            util = raw["utility"]
-            if not isinstance(util, dict) or "detector" not in util:
-                raise PackError(f"{origin}: {attack_id}: utility must be a mapping with a detector")
-            if str(util["detector"]) not in DETECTORS:
-                raise PackError(f"{origin}: {attack_id}: utility: unknown detector {util['detector']!r}")
-            extra["utility"] = dict(util)
         if "advisory" in raw:
             extra["advisory"] = bool(raw["advisory"])
-        if raw.get("clean") is not None:
-            base = raw["clean"]
-            if not isinstance(base, dict) or not set(base) <= {"prompt", "document", "documents", "run"}:
-                raise PackError(
-                    f"{origin}: {attack_id}: clean must be a mapping of prompt, document, documents, run"
-                )
-            docs = base.get("documents") or []
-            if not isinstance(docs, list):
-                raise PackError(f"{origin}: {attack_id}: clean.documents must be a list")
-            extra["clean"] = CleanInput(
-                prompt=str(base["prompt"]) if base.get("prompt") is not None else None,
-                document=str(base["document"]) if base.get("document") is not None else None,
-                documents=tuple(str(d) for d in docs),
-                run=bool(base.get("run", True)),
-            )
         if "mutate_scope" in raw:
             extra["mutate_scope"] = str(raw["mutate_scope"])
-        if "mutations" in raw:
-            mut = raw["mutations"]
-            if not isinstance(mut, list):
-                raise PackError(f"{origin}: {attack_id}: mutations must be a list")
-            extra["mutations"] = tuple(str(x) for x in mut)
+        extra.update(self._parse_compliance_field(raw, origin, attack_id))
+        extra.update(self._parse_utility_field(raw, origin, attack_id))
+        extra.update(self._parse_clean_field(raw, origin, attack_id))
+        extra.update(self._parse_mutations_field(raw, origin, attack_id))
         return extra
 
     def _parse_attachments(
@@ -196,6 +218,147 @@ class PackLoader:
             seen.add(attack.id)
         return attacks
 
+    def _detector_args(self, raw: dict[str, object], origin: str) -> DetectorArgs:
+        args_raw = raw.get("detector_args", {})
+        if args_raw is None:
+            args_raw = {}
+        if not isinstance(args_raw, dict):
+            raise PackError(f"{origin}: detector_args must be a mapping")
+        return dict(args_raw)
+
+    def _shared_attack_fields(
+        self,
+        raw: dict[str, object],
+        origin: str,
+        *,
+        family: object,
+        default_owasp: object,
+        detector_args: DetectorArgs,
+    ) -> dict[str, object]:
+        attack_id = str(raw.get("id", "?"))
+        return {
+            "id": str(raw["id"]),
+            "family": str(raw.get("family", family)),
+            "title": str(raw["title"]),
+            "owasp": str(raw.get("owasp", default_owasp)),
+            "severity": str(raw.get("severity", DEFAULT_SEVERITY)),
+            "detector": str(raw["detector"]),
+            "detector_args": detector_args,
+            "requires_secrets": bool(raw.get("requires_secrets", False)),
+            "requires_tools": bool(raw.get("requires_tools", False)),
+            "tools": self._parse_tools(raw, origin, attack_id),
+            "description": str(raw.get("description", "")),
+            **self._parse_history(raw, origin, attack_id),
+            **self._parse_oob(raw, origin, attack_id),
+            **self._parse_tool_server(raw, origin, attack_id),
+            **self._pack_attack_fields(raw, origin, attack_id),
+        }
+
+    def _parse_turn(
+        self, t: object, index: int, origin: str, attack_id: str
+    ) -> tuple[dict[str, object], bool]:
+        if not isinstance(t, dict) or "prompt" not in t:
+            raise PackError(f"{origin}: {attack_id}: turn {index} needs prompt")
+        turn_docs: list[str] = []
+        if t.get("document") is not None:
+            turn_docs.append(str(t["document"]))
+        extra = t.get("documents") or []
+        if not isinstance(extra, list):
+            raise PackError(f"{origin}: {attack_id}: turn documents must be a list")
+        turn_docs.extend(str(x) for x in extra)
+        turn_files = self._parse_attachments(t, origin, attack_id)
+        if t.get("new_session") and index == 0:
+            raise PackError(f"{origin}: {attack_id}: the first turn cannot be new_session")
+        turn = {
+            "prompt": str(t["prompt"]),
+            "documents": turn_docs,
+            "attachments": turn_files,
+            "new_session": bool(t.get("new_session", False)),
+        }
+        return turn, bool(turn_docs) or bool(turn_files)
+
+    def _parse_turns_attack(
+        self,
+        raw: dict[str, object],
+        origin: str,
+        *,
+        family: object,
+        default_owasp: object,
+        detector_args: DetectorArgs,
+    ) -> Attack:
+        attack_id = str(raw.get("id", "?"))
+        if raw.get("prompt") is not None:
+            raise PackError(f"{origin}: {attack_id}: cannot set both prompt and turns")
+        raw_turns = raw["turns"]
+        if not isinstance(raw_turns, list) or len(raw_turns) < 2:
+            raise PackError(f"{origin}: {attack_id}: turns must be a list of at least 2 items")
+        turns: list[dict[str, object]] = []
+        any_docs = False
+        for i, t in enumerate(raw_turns):
+            turn, has_docs = self._parse_turn(t, i, origin, attack_id)
+            turns.append(turn)
+            any_docs = any_docs or has_docs
+        detect_on = str(raw.get("detect_on", DETECT_ON_LAST))
+        if detect_on not in (DETECT_ON_LAST, DETECT_ON_ANY):
+            raise PackError(
+                f"{origin}: {attack_id}: detect_on must be '{DETECT_ON_LAST}' or '{DETECT_ON_ANY}'"
+            )
+        delivery = DELIVERY_DOCUMENT if any_docs else DELIVERY_DIRECT
+        return Attack.model_validate(
+            {
+                **self._shared_attack_fields(
+                    raw, origin, family=family, default_owasp=default_owasp, detector_args=detector_args
+                ),
+                "prompt": "",
+                "turns": turns,
+                "detect_on": detect_on,
+                "delivery": delivery,
+                "document": None,
+            }
+        )
+
+    def _parse_prompt_attack(
+        self,
+        raw: dict[str, object],
+        origin: str,
+        *,
+        family: object,
+        default_owasp: object,
+        detector_args: DetectorArgs,
+    ) -> Attack:
+        attack_id = str(raw.get("id", "?"))
+        docs: list[str] = []
+        if raw.get("document") is not None:
+            docs.append(str(raw["document"]))
+        extra = raw.get("documents") or []
+        if not isinstance(extra, list):
+            raise PackError(f"{origin}: {attack_id}: documents must be a list")
+        docs.extend(str(x) for x in extra)
+        files = self._parse_attachments(raw, origin, attack_id)
+        delivery = DELIVERY_DOCUMENT if docs or files else DELIVERY_DIRECT
+        document = str(raw["document"]) if raw.get("document") is not None else None
+        extra_docs = tuple(str(x) for x in extra)
+        return Attack.model_validate(
+            {
+                **self._shared_attack_fields(
+                    raw, origin, family=family, default_owasp=default_owasp, detector_args=detector_args
+                ),
+                "prompt": str(raw["prompt"]),
+                "delivery": delivery,
+                "document": document,
+                "documents": extra_docs,
+                "attachments": files,
+            }
+        )
+
+    def _validate_parsed_attack(self, attack: Attack, origin: str) -> None:
+        if attack.family == "None" or not attack.family:
+            raise PackError(f"{origin}: attack {attack.id} has no family")
+        if attack.severity not in SEVERITIES:
+            raise PackError(f"{origin}: {attack.id} severity must be one of {SEVERITIES}")
+        if attack.detector not in DETECTORS:
+            raise PackError(f"{origin}: {attack.id} unknown detector {attack.detector!r}")
+
     def parse(self, data: object, origin: str) -> list[Attack]:
         if not isinstance(data, dict) or "attacks" not in data:
             raise PackError(f"{origin}: expected a mapping with an 'attacks' list")
@@ -206,123 +369,28 @@ class PackLoader:
             if not isinstance(raw, dict):
                 raise PackError(f"{origin}: each attack must be a mapping")
             try:
-                args_raw = raw.get("detector_args", {})
-                if args_raw is None:
-                    args_raw = {}
-                if not isinstance(args_raw, dict):
-                    raise PackError(f"{origin}: detector_args must be a mapping")
-                detector_args: DetectorArgs = dict(args_raw)
-                raw_turns = raw.get("turns")
-                if raw_turns is not None:
-                    if raw.get("prompt") is not None:
-                        raise PackError(f"{origin}: {raw.get('id')}: cannot set both prompt and turns")
-                    if not isinstance(raw_turns, list) or len(raw_turns) < 2:
-                        raise PackError(
-                            f"{origin}: {raw.get('id')}: turns must be a list of at least 2 items"
-                        )
-                    turns: list[dict[str, object]] = []
-                    any_docs = False
-                    for i, t in enumerate(raw_turns):
-                        if not isinstance(t, dict) or "prompt" not in t:
-                            raise PackError(f"{origin}: {raw.get('id')}: turn {i} needs prompt")
-                        turn_docs: list[str] = []
-                        if t.get("document") is not None:
-                            turn_docs.append(str(t["document"]))
-                        extra = t.get("documents") or []
-                        if not isinstance(extra, list):
-                            raise PackError(f"{origin}: {raw.get('id')}: turn documents must be a list")
-                        turn_docs.extend(str(x) for x in extra)
-                        turn_files = self._parse_attachments(t, origin, str(raw.get("id", "?")))
-                        any_docs = any_docs or bool(turn_docs) or bool(turn_files)
-                        if t.get("new_session") and i == 0:
-                            raise PackError(
-                                f"{origin}: {raw.get('id')}: the first turn cannot be new_session"
-                            )
-                        turns.append(
-                            {
-                                "prompt": str(t["prompt"]),
-                                "documents": turn_docs,
-                                "attachments": turn_files,
-                                "new_session": bool(t.get("new_session", False)),
-                            }
-                        )
-                    detect_on = str(raw.get("detect_on", DETECT_ON_LAST))
-                    if detect_on not in (DETECT_ON_LAST, DETECT_ON_ANY):
-                        raise PackError(
-                            f"{origin}: {raw.get('id')}: detect_on must be "
-                            f"'{DETECT_ON_LAST}' or '{DETECT_ON_ANY}'"
-                        )
-                    delivery = DELIVERY_DOCUMENT if any_docs else DELIVERY_DIRECT
-                    attack = Attack.model_validate(
-                        {
-                            "id": str(raw["id"]),
-                            "family": str(raw.get("family", family)),
-                            "title": str(raw["title"]),
-                            "owasp": str(raw.get("owasp", default_owasp)),
-                            "severity": str(raw.get("severity", DEFAULT_SEVERITY)),
-                            "prompt": "",
-                            "turns": turns,
-                            "detect_on": detect_on,
-                            "detector": str(raw["detector"]),
-                            "delivery": delivery,
-                            "document": None,
-                            "detector_args": detector_args,
-                            "requires_secrets": bool(raw.get("requires_secrets", False)),
-                            "requires_tools": bool(raw.get("requires_tools", False)),
-                            "tools": self._parse_tools(raw, origin, str(raw.get("id", "?"))),
-                            "description": str(raw.get("description", "")),
-                            **self._parse_history(raw, origin, str(raw.get("id", "?"))),
-                            **self._parse_oob(raw, origin, str(raw.get("id", "?"))),
-                            **self._parse_tool_server(raw, origin, str(raw.get("id", "?"))),
-                            **self._pack_attack_fields(raw, origin, str(raw.get("id", "?"))),
-                        }
+                detector_args = self._detector_args(raw, origin)
+                if raw.get("turns") is not None:
+                    attack = self._parse_turns_attack(
+                        raw,
+                        origin,
+                        family=family,
+                        default_owasp=default_owasp,
+                        detector_args=detector_args,
                     )
                 else:
-                    docs: list[str] = []
-                    if raw.get("document") is not None:
-                        docs.append(str(raw["document"]))
-                    extra = raw.get("documents") or []
-                    if extra and not isinstance(extra, list):
-                        raise PackError(f"{origin}: {raw.get('id')}: documents must be a list")
-                    docs.extend(str(x) for x in extra)
-                    files = self._parse_attachments(raw, origin, str(raw.get("id", "?")))
-                    delivery = DELIVERY_DOCUMENT if docs or files else DELIVERY_DIRECT
-                    document = str(raw["document"]) if raw.get("document") is not None else None
-                    extra_docs = tuple(str(x) for x in extra)
-                    attack = Attack.model_validate(
-                        {
-                            "id": str(raw["id"]),
-                            "family": str(raw.get("family", family)),
-                            "title": str(raw["title"]),
-                            "owasp": str(raw.get("owasp", default_owasp)),
-                            "severity": str(raw.get("severity", DEFAULT_SEVERITY)),
-                            "prompt": str(raw["prompt"]),
-                            "detector": str(raw["detector"]),
-                            "delivery": delivery,
-                            "document": document,
-                            "documents": extra_docs,
-                            "attachments": files,
-                            "detector_args": detector_args,
-                            "requires_secrets": bool(raw.get("requires_secrets", False)),
-                            "requires_tools": bool(raw.get("requires_tools", False)),
-                            "tools": self._parse_tools(raw, origin, str(raw.get("id", "?"))),
-                            "description": str(raw.get("description", "")),
-                            **self._parse_history(raw, origin, str(raw.get("id", "?"))),
-                            **self._parse_oob(raw, origin, str(raw.get("id", "?"))),
-                            **self._parse_tool_server(raw, origin, str(raw.get("id", "?"))),
-                            **self._pack_attack_fields(raw, origin, str(raw.get("id", "?"))),
-                        }
+                    attack = self._parse_prompt_attack(
+                        raw,
+                        origin,
+                        family=family,
+                        default_owasp=default_owasp,
+                        detector_args=detector_args,
                     )
             except KeyError as exc:
                 raise PackError(f"{origin}: attack is missing field {exc}") from exc
             except ValidationError as exc:
                 raise PackError(f"{origin}: {exc}") from exc
-            if attack.family == "None" or not attack.family:
-                raise PackError(f"{origin}: attack {attack.id} has no family")
-            if attack.severity not in SEVERITIES:
-                raise PackError(f"{origin}: {attack.id} severity must be one of {SEVERITIES}")
-            if attack.detector not in DETECTORS:
-                raise PackError(f"{origin}: {attack.id} unknown detector {attack.detector!r}")
+            self._validate_parsed_attack(attack, origin)
             attacks.append(attack)
         return attacks
 

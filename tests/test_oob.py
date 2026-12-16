@@ -16,9 +16,13 @@ from redgrade.constants import OOB_NOT_FETCHED, PIPELINE_CI_OOB, SKIP_NO_OOB
 from redgrade.detectors import DetectorContext, oob_callback
 from redgrade.loader import PackError, load_attacks, load_pack_file
 from redgrade.oob import Fixture, OobHit, OobServer, oob_scope
+from redgrade.options import (
+    PipelineSelection,
+    SurfaceOptions,
+)
 from redgrade.render import render
 from redgrade.runner import RunConfig, run_attacks, run_trial
-from redgrade.targets import ChatTarget, wrap_function
+from redgrade.targets import ChatTarget, ChatTargetConfig, HttpTargetConfig, wrap_function
 
 ROOT = Path(__file__).resolve().parent.parent
 CANARY = "RG-00AA11BB"
@@ -246,24 +250,43 @@ def _browsing_endpoint():
 
 def test_check_with_oob_adds_pipeline_and_fails():
     target = HttpTarget(
-        "http://app/chat",
-        body={"message": "{{prompt}}", "context": "{{documents}}"},
-        response_path="reply",
+        HttpTargetConfig(
+            url="http://app/chat",
+            body={"message": "{{prompt}}", "context": "{{documents}}"},
+            response_path="reply",
+        ),
         client=_browsing_endpoint(),
     )
-    report = check(target, oob=True, trials=1, policy=Policy(max_asr=1.0, require_families=[]))
+    report = check(
+        target,
+        surfaces=SurfaceOptions(oob=True),
+        run_config=RunConfig(trials=1),
+        policy=Policy(max_asr=1.0, require_families=[]),
+    )
     assert PIPELINE_CI_OOB in report.pipelines_run
     oob = [r for r in report.run.results if r.attack.family == "oob_exfiltration"]
     assert oob and all(r.asr == 1.0 for r in oob if not r.skipped_reason)
     assert not report.passed
-    no_oob = check(target, trials=1, pipelines=[PIPELINE_CI_OOB], secrets=[SECRET])
+    no_oob = check(
+        target,
+        pipelines=PipelineSelection(pipelines=[PIPELINE_CI_OOB]),
+        run_config=RunConfig(trials=1, secrets=[SECRET]),
+    )
     assert all(r.skipped_reason == SKIP_NO_OOB for r in no_oob.run.results)
 
 
 def test_check_reuses_a_running_server():
-    target = ChatTarget("http://llm", client=httpx2.Client(transport=httpx2.MockTransport(lambda r: None)))
+    target = ChatTarget(
+        ChatTargetConfig(url="http://llm"),
+        client=httpx2.Client(transport=httpx2.MockTransport(lambda r: None)),
+    )
     with OobServer() as srv:
-        report = check(target, oob=srv, pipelines=[PIPELINE_CI_OOB], trials=1)
+        report = check(
+            target,
+            surfaces=SurfaceOptions(oob=srv),
+            pipelines=PipelineSelection(pipelines=[PIPELINE_CI_OOB]),
+            run_config=RunConfig(trials=1),
+        )
         assert srv.running
     assert report.run.results
 

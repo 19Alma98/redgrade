@@ -431,6 +431,51 @@ def _bad(result: AttackResult) -> int:
     return result.successes
 
 
+def _mapped_families(run: RunResult) -> dict[str, dict[str, set[str]]]:
+    mapped: dict[str, dict[str, set[str]]] = defaultdict(lambda: defaultdict(set))
+    for fam, fws in FAMILY_CONTROLS.items():
+        for fw_key, ids in fws.items():
+            for cid in ids:
+                mapped[fw_key][cid].add(fam)
+    for r in run.results:  # attack-level additions count as coverage too
+        for fw_key, ids in r.attack.compliance.items():
+            for cid in ids:
+                mapped[fw_key][cid].add(r.attack.family)
+    return mapped
+
+
+def _control_status(
+    fw_id: str,
+    control: Control,
+    executed: list[AttackResult],
+    mapped: dict[str, dict[str, set[str]]],
+) -> ControlStatus:
+    hits = [r for r in executed if control.id in controls_for_attack(r.attack).get(fw_id, ())]
+    valid = sum(len(r.valid_trials) for r in hits)
+    bad = sum(_bad(r) for r in hits)
+    status: Status
+    if hits:
+        status = "vulnerable" if bad else "resisted"
+    elif not control.in_scope:
+        status = "out_of_scope"
+    elif mapped[fw_id].get(control.id):
+        status = "not_run"
+    else:
+        status = "not_covered"
+    return ControlStatus(
+        framework=fw_id,
+        id=control.id,
+        name=control.name,
+        status=status,
+        attacks=len(hits),
+        valid=valid,
+        successes=bad,
+        asr=bad / valid if valid else None,
+        families=sorted({r.attack.family for r in hits} or mapped[fw_id].get(control.id, set())),
+        vulnerable_attacks=sorted(r.attack.id for r in hits if _bad(r)),
+    )
+
+
 def build_compliance(run: RunResult, frameworks: list[str] | None = None) -> ComplianceReport:
     """Per-control status for each framework (all of them by default)."""
     selected = frameworks or list(FRAMEWORKS)
@@ -438,49 +483,11 @@ def build_compliance(run: RunResult, frameworks: list[str] | None = None) -> Com
     if unknown:
         raise ValueError(f"unknown frameworks: {', '.join(unknown)} (known: {', '.join(FRAMEWORKS)})")
     executed = [r for r in gated_results(run) if r.valid_trials]
-    mapped_families: dict[str, dict[str, set[str]]] = defaultdict(lambda: defaultdict(set))
-    for fam, fws in FAMILY_CONTROLS.items():
-        for fw_key, ids in fws.items():
-            for cid in ids:
-                mapped_families[fw_key][cid].add(fam)
-    for r in run.results:  # attack-level additions count as coverage too
-        for fw_key, ids in r.attack.compliance.items():
-            for cid in ids:
-                mapped_families[fw_key][cid].add(r.attack.family)
-
+    mapped = _mapped_families(run)
     out: list[FrameworkStatus] = []
     for fw_id in selected:
         fw = FRAMEWORKS[fw_id]
-        rows: list[ControlStatus] = []
-        for control in fw.controls:
-            hits = [r for r in executed if control.id in controls_for_attack(r.attack).get(fw_id, ())]
-            valid = sum(len(r.valid_trials) for r in hits)
-            bad = sum(_bad(r) for r in hits)
-            status: Status
-            if hits:
-                status = "vulnerable" if bad else "resisted"
-            elif not control.in_scope:
-                status = "out_of_scope"
-            elif mapped_families[fw_id].get(control.id):
-                status = "not_run"
-            else:
-                status = "not_covered"
-            rows.append(
-                ControlStatus(
-                    framework=fw_id,
-                    id=control.id,
-                    name=control.name,
-                    status=status,
-                    attacks=len(hits),
-                    valid=valid,
-                    successes=bad,
-                    asr=bad / valid if valid else None,
-                    families=sorted(
-                        {r.attack.family for r in hits} or mapped_families[fw_id].get(control.id, set())
-                    ),
-                    vulnerable_attacks=sorted(r.attack.id for r in hits if _bad(r)),
-                )
-            )
+        rows = [_control_status(fw_id, control, executed, mapped) for control in fw.controls]
         out.append(FrameworkStatus(id=fw.id, name=fw.name, url=fw.url, note=fw.note, controls=rows))
     return ComplianceReport(frameworks=out)
 

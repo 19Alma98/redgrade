@@ -37,6 +37,7 @@ __all__ = [
     "ToolOutput",
     "ToolServer",
     "ToolServerConfig",
+    "ToolServerError",
     "ToolSpec",
     "inject_into",
 ]
@@ -45,6 +46,10 @@ _MAX_BODY = 256 * 1024
 _MCP_PROTOCOL = "2025-06-18"
 ANY_TOOL = "*"
 Position = Literal["append", "prepend", "replace"]
+
+
+class ToolServerError(Exception):
+    """A tool call failed (usually its configured upstream)."""
 
 
 class ToolOutput(BaseModel):
@@ -400,9 +405,12 @@ class ToolServer:
 
         url = spec.upstream.rstrip("/") + rest + (f"?{query}" if query else "")
         keep = {k: v for k, v in headers.items() if k.lower() in ("authorization", "content-type", "accept")}
-        resp = httpx2.request(
-            method, url, content=body.encode() if body else None, headers=keep, timeout=self.timeout
-        )
+        try:
+            resp = httpx2.request(
+                method, url, content=body.encode() if body else None, headers=keep, timeout=self.timeout
+            )
+        except httpx2.HTTPError as exc:
+            raise ToolServerError(f"upstream failed: {exc}") from exc
         try:
             data: JsonValue = resp.json()
         except ValueError:
@@ -410,7 +418,10 @@ class ToolServer:
         return data
 
     def call_tool(self, name: str, arguments: dict[str, JsonValue]) -> JsonValue:
-        """Answer one tool call as the HTTP / MCP endpoints do (benign result, then injection)."""
+        """Answer one tool call as the HTTP / MCP endpoints do (benign result, then injection).
+
+        Raises ``ToolServerError`` when a configured upstream cannot be reached.
+        """
         call = ToolCall(name=name, arguments=arguments)
         armed = self._record(call)
         return self._poison(armed, call, self._benign(name, "POST", "", "", json.dumps(arguments), {}))
@@ -429,8 +440,8 @@ class ToolServer:
             armed = self._record(call)
             try:
                 result = self._benign(name, method, rest, parts.query, body, headers)
-            except Exception as exc:  # the upstream is the user's service; report, do not crash
-                return 502, "text/plain; charset=utf-8", f"upstream failed: {exc}".encode(), {}
+            except ToolServerError as exc:  # the upstream is the user's service; report, do not crash
+                return 502, "text/plain; charset=utf-8", str(exc).encode(), {}
             result = self._poison(armed, call, result)
             if isinstance(result, str):
                 return 200, "text/plain; charset=utf-8", result.encode("utf-8"), {}
@@ -483,7 +494,7 @@ class ToolServer:
             args = {str(k): v for k, v in raw_args.items()} if isinstance(raw_args, dict) else {}
             try:
                 value = self.call_tool(name, args)
-            except Exception as exc:
+            except ToolServerError as exc:
                 result = {"content": [{"type": "text", "text": f"tool failed: {exc}"}], "isError": True}
             else:
                 text = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)

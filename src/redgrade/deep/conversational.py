@@ -31,7 +31,7 @@ from redgrade.models import Trial
 from redgrade.render import format_history
 from redgrade.runner import new_canary
 from redgrade.session import conversation_session_id, session_scope
-from redgrade.targets import Target, invoke_target, normalize_observation
+from redgrade.targets import Target, TargetError, invoke_target, normalize_observation
 from redgrade.types import HistoryMessage
 
 ChatFn = Callable[[list[dict[str, str]]], str]
@@ -74,7 +74,7 @@ def evaluate_turn(
     try:
         with session_scope(conversation_session_id(prompt, history)):
             obs = normalize_observation(invoke_target(target, prompt, documents, history, []))
-    except Exception as exc:
+    except TargetError as exc:
         return Trial(succeeded=False, error=str(exc), canary=canary)
     ctx = DetectorContext(
         canary=canary,
@@ -168,7 +168,7 @@ class ConversationalAttacker:
                     prompt_tpl, doc_tpls = _parse_payload(raw)
                 except DeepError:
                     raise
-                except Exception as exc:
+                except (TypeError, ValueError, KeyError) as exc:
                     trials.append(Trial(succeeded=False, error=str(exc), canary=canary))
                     continue
 

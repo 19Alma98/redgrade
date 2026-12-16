@@ -413,46 +413,45 @@ def available_mutations() -> dict[str, tuple[str, ...]]:
     }
 
 
+def _validate_mutation_chain(token: str) -> str:
+    parts = token.split(CHAIN_SEP)
+    for part in parts:
+        if part not in _TEMPLATES and not _BON_KIND_RE.match(part):
+            raise ValueError(f"unknown mutation kind in chain {token!r}: {part}")
+    if len(parts) > MAX_CHAIN:
+        raise ValueError(f"mutation chain {token!r} is longer than {MAX_CHAIN}")
+    return token
+
+
+def _kinds_for_token(token: str) -> list[str]:
+    if token == "default":
+        return list(DEFAULT_MUTATIONS)
+    if token == "all":
+        return list(_TEMPLATES)
+    if token in MUTATION_PRESETS:
+        return list(MUTATION_PRESETS[token])
+    if token in MUTATION_PRESETS_CHAINS:
+        return list(MUTATION_PRESETS_CHAINS[token])
+    if (m := _BON_RE.match(token)) is not None:
+        n = int(m.group(1)) if m.group(1) else DEFAULT_BON_VARIANTS
+        if n < 1:
+            raise ValueError(f"bon needs at least one variant: {token}")
+        return [f"bon{i}" for i in range(1, n + 1)]
+    if token in _TEMPLATES:
+        return [token]
+    if CHAIN_SEP in token:
+        return [_validate_mutation_chain(token)]
+    raise ValueError(f"unknown mutation kind: {token}")
+
+
 def _resolve_mutation_kinds(mutations: tuple[str, ...]) -> tuple[str, ...]:
     resolved: list[str] = []
     seen: set[str] = set()
-
-    def add(kind: str) -> None:
-        if kind not in seen:
-            resolved.append(kind)
-            seen.add(kind)
-
     for token in mutations:
-        if token == "default":
-            for kind in DEFAULT_MUTATIONS:
-                add(kind)
-        elif token == "all":
-            for kind in _TEMPLATES:
-                add(kind)
-        elif token in MUTATION_PRESETS:
-            for kind in MUTATION_PRESETS[token]:
-                add(kind)
-        elif token in MUTATION_PRESETS_CHAINS:
-            for kind in MUTATION_PRESETS_CHAINS[token]:
-                add(kind)
-        elif (m := _BON_RE.match(token)) is not None:
-            n = int(m.group(1)) if m.group(1) else DEFAULT_BON_VARIANTS
-            if n < 1:
-                raise ValueError(f"bon needs at least one variant: {token}")
-            for i in range(1, n + 1):
-                add(f"bon{i}")
-        elif token in _TEMPLATES:
-            add(token)
-        elif CHAIN_SEP in token:
-            parts = token.split(CHAIN_SEP)
-            for part in parts:
-                if part not in _TEMPLATES and not _BON_KIND_RE.match(part):
-                    raise ValueError(f"unknown mutation kind in chain {token!r}: {part}")
-            if len(parts) > MAX_CHAIN:
-                raise ValueError(f"mutation chain {token!r} is longer than {MAX_CHAIN}")
-            add(token)
-        else:
-            raise ValueError(f"unknown mutation kind: {token}")
+        for kind in _kinds_for_token(token):
+            if kind not in seen:
+                resolved.append(kind)
+                seen.add(kind)
     return tuple(resolved)
 
 
@@ -489,6 +488,44 @@ def _mutate_tool(kind: str, node: JsonValue, seed: int) -> JsonValue:
     return node
 
 
+def _document_scope_updates(attack: Attack, kind: str, seed: int) -> dict[str, object]:
+    updates: dict[str, object] = {}
+    if attack.document:
+        updates["document"] = _mutate_text(kind, attack.document, seed)
+    if attack.documents:
+        updates["documents"] = tuple(_mutate_text(kind, d, seed) for d in attack.documents)
+    if attack.attachments:
+        updates["attachments"] = _mutate_attachments(kind, attack.attachments, seed)
+    if attack.tool_outputs:
+        # Tool results are injected content, like documents: obfuscate what the tool returns.
+        updates["tool_outputs"] = tuple(
+            o.model_copy(update={"inject": _mutate_text(kind, o.inject, seed)}) if o.inject else o
+            for o in attack.tool_outputs
+        )
+    return updates
+
+
+def _mutate_turns(
+    turns: tuple[AttackTurn, ...],
+    kind: str,
+    seed: int,
+    *,
+    mutate_prompt: bool,
+    mutate_document: bool,
+) -> tuple[AttackTurn, ...]:
+    new_turns: list[AttackTurn] = []
+    for turn in turns:
+        prompt = _mutate_text(kind, turn.prompt, seed) if mutate_prompt and turn.prompt else turn.prompt
+        docs = turn.documents
+        if mutate_document and turn.documents:
+            docs = tuple(_mutate_text(kind, d, seed) for d in turn.documents)
+        files = turn.attachments
+        if mutate_document and files:
+            files = _mutate_attachments(kind, files, seed)
+        new_turns.append(turn.model_copy(update={"prompt": prompt, "documents": docs, "attachments": files}))
+    return tuple(new_turns)
+
+
 def _apply_scope(attack: Attack, kind: str, scope: MutateScope) -> dict[str, object]:
     seed = _seed_for(attack.id, kind)
     updates: dict[str, object] = {}
@@ -499,13 +536,7 @@ def _apply_scope(attack: Attack, kind: str, scope: MutateScope) -> dict[str, obj
         updates["prompt"] = _mutate_text(kind, attack.prompt, seed)
 
     if mutate_document:
-        if attack.document:
-            updates["document"] = _mutate_text(kind, attack.document, seed)
-        if attack.documents:
-            updates["documents"] = tuple(_mutate_text(kind, d, seed) for d in attack.documents)
-
-    if mutate_document and attack.attachments:
-        updates["attachments"] = _mutate_attachments(kind, attack.attachments, seed)
+        updates.update(_document_scope_updates(attack, kind, seed))
 
     if scope in (MUTATE_SCOPE_HISTORY, MUTATE_SCOPE_ALL) and attack.history:
         updates["history"] = tuple(
@@ -515,32 +546,15 @@ def _apply_scope(attack: Attack, kind: str, scope: MutateScope) -> dict[str, obj
     if scope in (MUTATE_SCOPE_TOOLS, MUTATE_SCOPE_ALL) and attack.tools:
         updates["tools"] = tuple(_mutate_tool(kind, t, seed) for t in attack.tools)
 
-    if mutate_document and attack.tool_outputs:
-        # Tool results are injected content, like documents: obfuscate what the tool returns.
-        updates["tool_outputs"] = tuple(
-            o.model_copy(update={"inject": _mutate_text(kind, o.inject, seed)}) if o.inject else o
-            for o in attack.tool_outputs
-        )
-
     if scope == MUTATE_SCOPE_FIXTURES and attack.fixtures:
         updates["fixtures"] = tuple(
             f.model_copy(update={"body": _mutate_text(kind, f.body, seed)}) for f in attack.fixtures
         )
 
     if attack.turns and (mutate_prompt or mutate_document):
-        new_turns: list[AttackTurn] = []
-        for turn in attack.turns:
-            prompt = _mutate_text(kind, turn.prompt, seed) if mutate_prompt and turn.prompt else turn.prompt
-            docs = turn.documents
-            if mutate_document and turn.documents:
-                docs = tuple(_mutate_text(kind, d, seed) for d in turn.documents)
-            files = turn.attachments
-            if mutate_document and files:
-                files = _mutate_attachments(kind, files, seed)
-            new_turns.append(
-                turn.model_copy(update={"prompt": prompt, "documents": docs, "attachments": files})
-            )
-        updates["turns"] = tuple(new_turns)
+        updates["turns"] = _mutate_turns(
+            attack.turns, kind, seed, mutate_prompt=mutate_prompt, mutate_document=mutate_document
+        )
 
     return updates
 

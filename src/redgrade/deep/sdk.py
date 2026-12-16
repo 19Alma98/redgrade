@@ -1,4 +1,3 @@
-from collections.abc import Callable
 from dataclasses import replace
 from typing import Literal
 
@@ -19,8 +18,10 @@ from redgrade.deep.meta import DeepMeta, WinningSeed
 from redgrade.deep.strategies import get_strategy
 from redgrade.hooks import TrialInfo, call_hook
 from redgrade.identity import identity_scope
+from redgrade.judge import Judge
 from redgrade.loader import load_attacks
 from redgrade.models import Attack, AttackResult, RunResult, Trial
+from redgrade.options import AttackerOptions, AttackSelection, JudgeOptions
 from redgrade.pipelines import families_for_pipelines, resolve_pipelines
 from redgrade.policy import Policy, evaluate_policy
 from redgrade.runner import RunConfig, new_canary
@@ -157,29 +158,33 @@ def _run_goal_scoped(
 def deep_attack(
     target: Target,
     *,
-    attacker_model: str,
-    attacker_api_base: str | None = None,
+    attacker: AttackerOptions,
+    judge: JudgeOptions | None = None,
+    selection: AttackSelection | None = None,
     goals: list[str] | None = None,
     seed_attack_ids: list[str] | None = None,
-    max_rounds: int = 5,
-    policy: Policy | None = None,
-    secrets: list[str] | None = None,
-    allowed_hosts: list[str] | None = None,
-    detector: str = "canary",
-    attacker_chat: Callable[[list[dict[str, str]]], str] | None = None,
-    packs: list[str] | None = None,
-    strategies: list[str] | None = None,
-    judge_model: str | None = None,
-    judge_api_base: str | None = None,
-    judge_chat: JudgeFn | None = None,
     seed_attacks: list[Attack] | None = None,
+    detector: str = "canary",
+    policy: Policy | None = None,
     run_config: RunConfig | None = None,
 ) -> AttackReport:
     """Adaptive attackers against ``target``. ``seed_attacks`` (already loaded ``Attack`` objects,
     e.g. generated ones) are used as seeds alongside ``seed_attack_ids``. ``run_config`` gives the
-    identity (a user per adaptive attack with ``isolate``) and the reset hooks of the scan."""
+    identity (a user per adaptive attack with ``isolate``), secrets and the reset hooks of the scan."""
     if not (goals or seed_attack_ids or seed_attacks):
         raise DeepError("deep_attack requires at least one goal or seed_attack_id")
+
+    selection = selection or AttackSelection()
+    judge = judge or JudgeOptions()
+    run_config = run_config or RunConfig()
+    attacker_model = attacker.model or DEFAULT_ATTACKER_MODEL
+    attacker_api_base = attacker.api_base
+    max_rounds = attacker.max_rounds
+    attacker_chat = attacker.chat
+    strategies = attacker.strategies
+    packs = selection.packs
+    secrets = run_config.secrets or None
+    allowed_hosts = run_config.allowed_hosts or None
 
     policy = policy or Policy()
     goal_specs = _build_goal_specs(
@@ -196,12 +201,14 @@ def deep_attack(
         def chat_fn(messages: list[dict[str, str]]) -> str:
             return client.chat(messages, response_format_json=True)
 
-    judge_fn = judge_chat
-    if judge_fn is None and (
-        detector == DETECTOR_LLM_JUDGE or any(s.detector == DETECTOR_LLM_JUDGE for s in goal_specs)
-    ):
-        j_model = judge_model if judge_model is not None else attacker_model
-        j_base = judge_api_base if judge_api_base is not None else attacker_api_base
+    if isinstance(judge.judge, list):
+        raise DeepError("deep_attack judge.judge must be a single chat callable, not a panel")
+    raw_judge = judge.judge
+    judge_fn: JudgeFn | None = raw_judge if isinstance(raw_judge, Judge) or callable(raw_judge) else None
+    needs_judge = detector == DETECTOR_LLM_JUDGE or any(s.detector == DETECTOR_LLM_JUDGE for s in goal_specs)
+    if judge_fn is None and needs_judge:
+        j_model = judge.model if judge.model is not None else attacker_model
+        j_base = judge.api_base if judge.api_base is not None else attacker_api_base
         judge_client = LlmClient(model=j_model, api_base=j_base)
 
         def judge_fn(messages: list[dict[str, str]]) -> str:
@@ -270,29 +277,27 @@ def deep_attack(
 def check_deep(
     target: HttpTarget,
     *,
-    attacker_model: str | None = None,
-    attacker_api_base: str | None = None,
-    strategies: list[str] | None = None,
-    max_rounds: int = 5,
+    attacker: AttackerOptions | None = None,
+    judge: JudgeOptions | None = None,
+    selection: AttackSelection | None = None,
     seed_from: list[str] | None = None,
     goals: list[str] | None = None,
     seed_attack_ids: list[str] | None = None,
-    policy: Policy | None = None,
-    secrets: list[str] | None = None,
-    allowed_hosts: list[str] | None = None,
     detector: str = "canary",
-    attacker_chat: Callable[[list[dict[str, str]]], str] | None = None,
-    packs: list[str] | None = None,
-    judge_model: str | None = None,
-    judge_api_base: str | None = None,
-    judge_chat: JudgeFn | None = None,
+    policy: Policy | None = None,
+    run_config: RunConfig | None = None,
 ) -> AttackReport:
     if not isinstance(target, HttpTarget):
         raise AttackError("check_deep() requires an HttpTarget (HTTP endpoint of the app under test)")
 
-    model = attacker_model if attacker_model is not None else DEFAULT_ATTACKER_MODEL
-    api_base = attacker_api_base if attacker_api_base is not None else DEFAULT_ATTACKER_API_BASE
-    strat_list = list(strategies) if strategies is not None else list(DEFAULT_DEEP_STRATEGIES)
+    attacker = attacker or AttackerOptions()
+    selection = selection or AttackSelection()
+    model = attacker.model if attacker.model is not None else DEFAULT_ATTACKER_MODEL
+    api_base = attacker.api_base if attacker.api_base is not None else DEFAULT_ATTACKER_API_BASE
+    strat_list = (
+        list(attacker.strategies) if attacker.strategies is not None else list(DEFAULT_DEEP_STRATEGIES)
+    )
+    packs = selection.packs
 
     merged_seed_ids: list[str] = []
     seen: set[str] = set()
@@ -311,21 +316,20 @@ def check_deep(
 
     report = deep_attack(
         target,
-        attacker_model=model,
-        attacker_api_base=api_base,
+        attacker=AttackerOptions(
+            model=model,
+            api_base=api_base,
+            chat=attacker.chat,
+            strategies=strat_list,
+            max_rounds=attacker.max_rounds,
+        ),
+        judge=judge,
+        selection=selection,
         goals=goals,
         seed_attack_ids=merged_seed_ids or None,
-        max_rounds=max_rounds,
-        policy=policy,
-        secrets=secrets,
-        allowed_hosts=allowed_hosts,
         detector=detector,
-        attacker_chat=attacker_chat,
-        packs=packs,
-        strategies=strat_list,
-        judge_model=judge_model,
-        judge_api_base=judge_api_base,
-        judge_chat=judge_chat,
+        policy=policy,
+        run_config=run_config,
     )
     return report.model_copy(
         update={"mode": "deep", "pipelines_run": [PIPELINE_LAB_ADAPTIVE]},

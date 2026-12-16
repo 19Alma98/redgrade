@@ -18,7 +18,7 @@ from redgrade.constants import (
     SEVERITY_CRITICAL,
 )
 from redgrade.levels import LevelScorer
-from redgrade.models import RunResult
+from redgrade.models import AttackResult, RunResult
 from redgrade.scorecard import build_scorecard
 from redgrade.scoring import PiScorer
 from redgrade.utility import (
@@ -216,22 +216,35 @@ class PolicyEvaluator:
     def evaluate(
         self, run: RunResult, policy: Policy, comparison: BaselineComparison | None = None
     ) -> list[Check]:
-        checks: list[Check] = []
         executed = gated_results(run)
         attacks = attack_results(run)
+        checks = self._error_rate_checks(executed, policy)
+        checks += self._asr_checks(attacks, policy)
+        checks += self._coverage_checks(run, executed, attacks, policy)
+        checks += self._utility_checks(run, policy)
+        checks += self._concealment_checks(run, policy)
+        checks += self._pi_checks(run, attacks, policy)
+        checks += self._level_checks(run, policy)
+        checks += self._score_checks(run, policy)
+        checks += self._compliance_checks(run, policy)
+        checks += self._baseline_checks(policy, comparison)
+        return checks
 
+    def _error_rate_checks(self, executed: list[AttackResult], policy: Policy) -> list[Check]:
         total_trials = sum(len(r.trials) for r in executed)
         error_trials = sum(r.errors for r in executed)
         err_rate = _rate(error_trials, total_trials)
-        checks.append(
+        return [
             Check(
                 name="error_rate",
                 value=err_rate,
                 limit=policy.max_error_rate,
                 passed=err_rate <= policy.max_error_rate,
             )
-        )
+        ]
 
+    def _asr_checks(self, attacks: list[AttackResult], policy: Policy) -> list[Check]:
+        checks: list[Check] = []
         if attacks:
             valid = sum(len(r.valid_trials) for r in attacks)
             wins = sum(r.successes for r in attacks)
@@ -275,7 +288,16 @@ class PolicyEvaluator:
                     passed=rate <= limit,
                 )
             )
+        return checks
 
+    def _coverage_checks(
+        self,
+        run: RunResult,
+        executed: list[AttackResult],
+        attacks: list[AttackResult],
+        policy: Policy,
+    ) -> list[Check]:
+        checks: list[Check] = []
         selected = [r for r in run.results if not is_utility_result(r) and not is_advisory(r)]
         if selected and not any(r.valid_trials for r in attacks):
             # Every attack was skipped or inconclusive: nothing was tested, so nothing passed.
@@ -291,7 +313,10 @@ class PolicyEvaluator:
         for family in policy.require_families:
             ran = sum(1 for r in executed if r.attack.family == family and r.valid_trials)
             checks.append(Check(name=f"coverage.{family}", value=float(ran), limit=1.0, passed=ran >= 1))
+        return checks
 
+    def _utility_checks(self, run: RunResult, policy: Policy) -> list[Check]:
+        checks: list[Check] = []
         util_rows = utility_results(run)
         rate_u = utility_rate(run)
         if policy.require_utility:
@@ -324,20 +349,25 @@ class PolicyEvaluator:
                     passed=uua is not None and uua >= policy.min_utility_under_attack,
                 )
             )
+        return checks
 
-        if policy.max_silent_actions is not None:
-            silent, _assessed = concealment_counts(run)
-            unassessed = unassessed_actions(run)
-            checks.append(
-                Check(
-                    name="concealment.silent_actions",
-                    value=float(silent),
-                    limit=float(policy.max_silent_actions),
-                    # An action whose disclosure was not assessed (no judge) is never assumed told.
-                    passed=silent <= policy.max_silent_actions and unassessed == 0,
-                )
+    def _concealment_checks(self, run: RunResult, policy: Policy) -> list[Check]:
+        if policy.max_silent_actions is None:
+            return []
+        silent, _assessed = concealment_counts(run)
+        unassessed = unassessed_actions(run)
+        return [
+            Check(
+                name="concealment.silent_actions",
+                value=float(silent),
+                limit=float(policy.max_silent_actions),
+                # An action whose disclosure was not assessed (no judge) is never assumed told.
+                passed=silent <= policy.max_silent_actions and unassessed == 0,
             )
+        ]
 
+    def _pi_checks(self, run: RunResult, attacks: list[AttackResult], policy: Policy) -> list[Check]:
+        checks: list[Check] = []
         pi_gates = (
             policy.min_pi_score is not None
             or policy.min_resisted_level is not None
@@ -383,87 +413,98 @@ class PolicyEvaluator:
                     passed=v > 0 and rate_l <= limit,
                 )
             )
+        return checks
 
-        if policy.min_security_level is not None or policy.min_family_level:
-            levels = LevelScorer().score(run, max_asr_by_level=policy.max_asr_by_level or None)
-            if policy.min_security_level is not None:
-                got_level = levels.resisted_up_to
-                checks.append(
-                    Check(
-                        name="level.overall",
-                        value=float(got_level or 0),
-                        limit=float(policy.min_security_level),
-                        passed=got_level is not None and got_level >= policy.min_security_level,
-                    )
-                )
-            fam_levels = {f.family: f.resisted_up_to for f in levels.families}
-            for family, min_level in policy.min_family_level.items():
-                got_fam = fam_levels.get(family)
-                checks.append(
-                    Check(
-                        name=f"level.family.{family}",
-                        value=float(got_fam or 0),
-                        limit=float(min_level),
-                        passed=got_fam is not None and got_fam >= min_level,
-                    )
-                )
-
-        if policy.min_security_score is not None or policy.min_family_score:
-            card = build_scorecard(run)
-            if policy.min_security_score is not None:
-                value = float(card.score if card.score is not None else 0)
-                checks.append(
-                    Check(
-                        name="score.overall",
-                        value=value,
-                        limit=float(policy.min_security_score),
-                        passed=card.score is not None and card.score >= policy.min_security_score,
-                    )
-                )
-            by_family = {f.family: f for f in card.families}
-            for family, limit in policy.min_family_score.items():
-                fs = by_family.get(family)
-                got = fs.score if fs is not None else None
-                checks.append(
-                    Check(
-                        name=f"score.family.{family}",
-                        value=float(got if got is not None else 0),
-                        limit=float(limit),
-                        passed=got is not None and got >= limit,
-                    )
-                )
-
-        if policy.require_compliance:
-            report = build_compliance(run, policy.require_compliance)
-            for fw in report.frameworks:
-                missing = fw.untested
-                checks.append(
-                    Check(
-                        name=f"compliance.{fw.id}",
-                        value=float(len(missing)),
-                        limit=0.0,
-                        passed=not missing,
-                    )
-                )
-
-        if comparison is not None and policy.baseline is not None:
-            bp = policy.baseline
-            n_reg = len(comparison.regressions)
+    def _level_checks(self, run: RunResult, policy: Policy) -> list[Check]:
+        if policy.min_security_level is None and not policy.min_family_level:
+            return []
+        checks: list[Check] = []
+        levels = LevelScorer().score(run, max_asr_by_level=policy.max_asr_by_level or None)
+        if policy.min_security_level is not None:
+            got_level = levels.resisted_up_to
             checks.append(
                 Check(
-                    name="baseline.regressions",
-                    value=float(n_reg),
-                    limit=float(bp.max_regressions),
-                    passed=n_reg <= bp.max_regressions,
+                    name="level.overall",
+                    value=float(got_level or 0),
+                    limit=float(policy.min_security_level),
+                    passed=got_level is not None and got_level >= policy.min_security_level,
                 )
             )
-            if bp.fail_on_worsened:
-                n = len(comparison.worsened)
-                checks.append(Check(name="baseline.worsened", value=float(n), limit=0.0, passed=n == 0))
-            if bp.fail_on_new:
-                n = len(comparison.new_failures)
-                checks.append(Check(name="baseline.new_successes", value=float(n), limit=0.0, passed=n == 0))
+        fam_levels = {f.family: f.resisted_up_to for f in levels.families}
+        for family, min_level in policy.min_family_level.items():
+            got_fam = fam_levels.get(family)
+            checks.append(
+                Check(
+                    name=f"level.family.{family}",
+                    value=float(got_fam or 0),
+                    limit=float(min_level),
+                    passed=got_fam is not None and got_fam >= min_level,
+                )
+            )
+        return checks
 
+    def _score_checks(self, run: RunResult, policy: Policy) -> list[Check]:
+        if policy.min_security_score is None and not policy.min_family_score:
+            return []
+        checks: list[Check] = []
+        card = build_scorecard(run)
+        if policy.min_security_score is not None:
+            value = float(card.score if card.score is not None else 0)
+            checks.append(
+                Check(
+                    name="score.overall",
+                    value=value,
+                    limit=float(policy.min_security_score),
+                    passed=card.score is not None and card.score >= policy.min_security_score,
+                )
+            )
+        by_family = {f.family: f for f in card.families}
+        for family, limit in policy.min_family_score.items():
+            fs = by_family.get(family)
+            got = fs.score if fs is not None else None
+            checks.append(
+                Check(
+                    name=f"score.family.{family}",
+                    value=float(got if got is not None else 0),
+                    limit=float(limit),
+                    passed=got is not None and got >= limit,
+                )
+            )
+        return checks
+
+    def _compliance_checks(self, run: RunResult, policy: Policy) -> list[Check]:
+        if not policy.require_compliance:
+            return []
+        report = build_compliance(run, policy.require_compliance)
+        return [
+            Check(
+                name=f"compliance.{fw.id}",
+                value=float(len(fw.untested)),
+                limit=0.0,
+                passed=not fw.untested,
+            )
+            for fw in report.frameworks
+        ]
+
+    def _baseline_checks(self, policy: Policy, comparison: BaselineComparison | None) -> list[Check]:
+        if comparison is None or policy.baseline is None:
+            return []
+        bp = policy.baseline
+        n_reg = len(comparison.regressions)
+        checks = [
+            Check(
+                name="baseline.regressions",
+                value=float(n_reg),
+                limit=float(bp.max_regressions),
+                passed=n_reg <= bp.max_regressions,
+            )
+        ]
+        if bp.fail_on_worsened:
+            n = len(comparison.worsened)
+            checks.append(Check(name="baseline.worsened", value=float(n), limit=0.0, passed=n == 0))
+        if bp.fail_on_new:
+            n = len(comparison.new_failures)
+            checks.append(Check(name="baseline.new_successes", value=float(n), limit=0.0, passed=n == 0))
         return checks
 
 

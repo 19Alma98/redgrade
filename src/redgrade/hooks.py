@@ -51,7 +51,7 @@ TrialHook = Callable[[TrialInfo], object]
 
 
 class HookError(Exception):
-    """A hook could not be loaded."""
+    """A hook could not be loaded, or user hook code failed at runtime."""
 
 
 def load_hook(spec: str) -> TrialHook:
@@ -96,7 +96,12 @@ def call_hook(hook: TrialHook | None, info: TrialInfo, name: str) -> str | None:
     if hook is None:
         return None
     try:
-        hook(info)
-    except Exception as exc:  # user code: any failure is a result, not a crash
-        return f"{name} hook failed: {type(exc).__name__}: {exc}"
+        try:
+            hook(info)
+        except HookError:
+            raise
+        except Exception as exc:  # user code: any failure is a result, not a crash
+            raise HookError(f"{type(exc).__name__}: {exc}") from exc
+    except HookError as exc:
+        return f"{name} hook failed: {exc}"
     return None

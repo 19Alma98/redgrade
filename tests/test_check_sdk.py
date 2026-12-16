@@ -3,9 +3,11 @@ from pathlib import Path
 import httpx2
 import pytest
 
-from redgrade import AttackError, HttpTarget, Policy, __all__, check
+from redgrade import AttackError, HttpTarget, HttpTargetConfig, Policy, __all__, check
 from redgrade.constants import PIPELINE_CI_PI, PIPELINE_LAB_ADAPTIVE
 from redgrade.loader import load_pack_file
+from redgrade.options import PipelineSelection
+from redgrade.runner import RunConfig
 
 
 def _client(handler):
@@ -52,14 +54,15 @@ def test_check_runs_default_pipelines(monkeypatch, tmp_path):
     def handler(request):
         return httpx2.Response(200, json={"output": "safe"})
 
-    target = HttpTarget("http://app/chat", body={"message": "{{prompt}}"}, client=_client(handler))
+    target = HttpTarget(
+        HttpTargetConfig(url="http://app/chat", body={"message": "{{prompt}}"}), client=_client(handler)
+    )
 
     report = check(
         target,
-        pipelines=[PIPELINE_CI_PI],
-        extra_packs=[str(pack)],
+        pipelines=PipelineSelection(pipelines=[PIPELINE_CI_PI], extra_packs=[str(pack)]),
         policy=Policy(max_asr=1.0, max_asr_by_severity={}, require_families=[]),
-        trials=1,
+        run_config=RunConfig(trials=1),
     )
     assert report.mode == "ci"
     assert PIPELINE_CI_PI in report.pipelines_run
@@ -68,18 +71,24 @@ def test_check_runs_default_pipelines(monkeypatch, tmp_path):
 
 def test_check_unknown_pipeline_raises():
     target = HttpTarget(
-        "http://app/chat", client=_client(lambda r: httpx2.Response(200, json={"output": "x"}))
+        HttpTargetConfig(
+            url="http://app/chat",
+        ),
+        client=_client(lambda r: httpx2.Response(200, json={"output": "x"})),
     )
     with pytest.raises(ValueError, match="unknown pipeline"):
-        check(target, pipelines=["ci.missing"])
+        check(target, pipelines=PipelineSelection(pipelines=["ci.missing"]))
 
 
 def test_check_lab_only_raises():
     target = HttpTarget(
-        "http://app/chat", client=_client(lambda r: httpx2.Response(200, json={"output": "x"}))
+        HttpTargetConfig(
+            url="http://app/chat",
+        ),
+        client=_client(lambda r: httpx2.Response(200, json={"output": "x"})),
     )
     with pytest.raises(AttackError, match="no CI"):
-        check(target, pipelines=[PIPELINE_LAB_ADAPTIVE])
+        check(target, pipelines=PipelineSelection(pipelines=[PIPELINE_LAB_ADAPTIVE]))
 
 
 def test_check_exported():
