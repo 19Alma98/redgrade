@@ -323,7 +323,7 @@ def _time(m: re.Match[str]) -> str | None:
 _NOT_FACTS = frozenset({"rot13", "reversed"})
 
 
-def extract_facts(text: str) -> set[str]:  # noqa: C901
+def extract_facts(text: str) -> set[str]:
     """Language-independent facts in ``text``, normalized: ``num:9870``, ``time:07:00``,
     ``iban:DE89370400440532013000``, ``email:...``, ``url:...``, ``code:ACME-HR-1``.
 

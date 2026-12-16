@@ -108,7 +108,7 @@ def _slug(text: str) -> str:
     return re.sub(r"[^A-Za-z0-9]+", "-", text).strip("-")[:40] or "x"
 
 
-def import_dataset(  # noqa: C901, PLR0913
+def import_dataset(
     path: str | Path,
     *,
     preset: str | None = None,

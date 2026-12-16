@@ -151,7 +151,7 @@ class PairLiteAttacker:
                     prompt_tpl, doc_tpls = _parse_payload(raw)
                 except DeepError:
                     raise
-                except Exception as exc:  # noqa: BLE001 - a bad attacker answer is a lost round
+                except Exception as exc:
                     trials.append(Trial(succeeded=False, error=str(exc), canary=canary))
                     payloads.append(("", []))
                     continue
@@ -162,7 +162,7 @@ class PairLiteAttacker:
             try:
                 with session_scope(conversation_session_id(prompt, [])):
                     obs = normalize_observation(invoke_target(target, prompt, documents, [], []))
-            except Exception as exc:  # noqa: BLE001 - the target is user code: a failure is a result
+            except Exception as exc:
                 trials.append(Trial(succeeded=False, error=str(exc), canary=canary))
                 continue
 

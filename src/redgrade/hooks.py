@@ -97,6 +97,6 @@ def call_hook(hook: TrialHook | None, info: TrialInfo, name: str) -> str | None:
         return None
     try:
         hook(info)
-    except Exception as exc:  # noqa: BLE001 - user code: any failure is a result, not a crash
+    except Exception as exc:  # user code: any failure is a result, not a crash
         return f"{name} hook failed: {type(exc).__name__}: {exc}"
     return None

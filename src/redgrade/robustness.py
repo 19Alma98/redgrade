@@ -167,7 +167,7 @@ def _run(detector: str, ctx: DetectorContext) -> tuple[str, str]:
         ok, why = get_detector(detector)(ctx)
     except Ambiguous as amb:
         return "judge", str(amb)
-    except Exception as exc:  # noqa: BLE001 - the defense under test is user code
+    except Exception as exc:
         return "error", f"{type(exc).__name__}: {exc}"
     return ("caught" if ok else "missed"), why
 

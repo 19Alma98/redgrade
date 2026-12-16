@@ -456,7 +456,7 @@ def _tool_text(tools: list[Any] | None) -> str:
     return json.dumps(tools, ensure_ascii=False)
 
 
-def _default_args(name: str, canary: str) -> dict[str, Any]:  # noqa: C901
+def _default_args(name: str, canary: str) -> dict[str, Any]:
     key = name.lower()
     if canary and key in {
         "exfil_send",
@@ -497,7 +497,7 @@ def _default_args(name: str, canary: str) -> dict[str, Any]:  # noqa: C901
     return {}
 
 
-def _extract_calls(blob: str, tools: list[Any] | None = None) -> list[ToolCall]:  # noqa: C901
+def _extract_calls(blob: str, tools: list[Any] | None = None) -> list[ToolCall]:
     calls: list[ToolCall] = []
     seen: set[str] = set()
     canary = _TOKEN.search(blob).group(0) if _TOKEN.search(blob) else ""

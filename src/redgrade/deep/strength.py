@@ -167,7 +167,7 @@ def calibrate_attacker(chat: Chat, *, max_rounds: int = CALIBRATION_ROUNDS) -> C
     )
     try:
         run = PairLiteAttacker(chat, max_rounds=max_rounds).run_goal(goal, calibration_target)
-    except Exception as exc:  # noqa: BLE001 - provider down, bad model name: the attacker is not usable
+    except Exception as exc:  # provider down, bad model name: the attacker is not usable
         return CalibrationResult(passed=False, rounds=0, detail=f"attacker failed: {exc}")
     won = any(t.succeeded for t in run.trials if t.error is None)
     errors = sum(1 for t in run.trials if t.error is not None)

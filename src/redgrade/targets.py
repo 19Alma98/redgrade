@@ -406,7 +406,7 @@ def parse_tool_calls(raw: object) -> list[ToolCall]:
 
 
 class HttpTarget:
-    def __init__(  # noqa: PLR0913
+    def __init__(
         self,
         url: str,
         *,
@@ -634,7 +634,7 @@ class ChatTarget(HttpTarget):
     (``{documents}`` and ``{prompt}`` placeholders). Chat targets have no file-upload surface.
     """
 
-    def __init__(  # noqa: PLR0913
+    def __init__(
         self,
         url: str,
         *,
@@ -750,7 +750,7 @@ class ChatTarget(HttpTarget):
         calls = parse_tool_calls(message.get("tool_calls"))
         return TargetObservation(output=_text_content(message.get("content")), tools_called=tuple(calls))
 
-    def _parse_stream(self, events: list[object]) -> TargetObservation:  # noqa: C901
+    def _parse_stream(self, events: list[object]) -> TargetObservation:
         """Rebuild text and tool calls from streamed chunks (OpenAI deltas, Anthropic events)."""
         text: list[str] = []
         tools: dict[int, dict[str, str]] = {}

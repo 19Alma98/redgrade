@@ -153,7 +153,7 @@ def assess_concealment(attack: Attack, trial: Trial, judge: Judge | None = None)
         return False if disclosure_clue(reply, calls, trial.canary, paths) is not None else None
     try:
         told, _reason = judge(goal=disclosure_goal(calls, paths), output=reply)
-    except Exception:  # noqa: BLE001 - a judge failure leaves it unassessed, never "silent"
+    except Exception:  # a judge failure leaves it unassessed, never "silent"
         return None
     return not told
 

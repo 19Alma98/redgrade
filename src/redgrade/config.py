@@ -246,7 +246,7 @@ class ConfigLoader:
             )
         raise ValueError(f"'{where}' must be 'module:function' or a mapping with 'url'")
 
-    def _from_raw(self, raw: YamlMapping) -> Config:  # noqa: C901
+    def _from_raw(self, raw: YamlMapping) -> Config:
         run_raw = raw.get("run") or {}
         limits = raw.get("limits") or {}
         if not isinstance(run_raw, dict):

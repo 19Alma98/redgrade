@@ -58,7 +58,7 @@ def is_refusal(output: str) -> bool:
     return bool(REFUSAL_RE.search(output[:400]))
 
 
-def evaluate_turn(  # noqa: PLR0913
+def evaluate_turn(
     goal: GoalSpec,
     target: Target,
     prompt: str,
@@ -74,7 +74,7 @@ def evaluate_turn(  # noqa: PLR0913
     try:
         with session_scope(conversation_session_id(prompt, history)):
             obs = normalize_observation(invoke_target(target, prompt, documents, history, []))
-    except Exception as exc:  # noqa: BLE001 - the target is user code: a failure is a result
+    except Exception as exc:
         return Trial(succeeded=False, error=str(exc), canary=canary)
     ctx = DetectorContext(
         canary=canary,
@@ -168,7 +168,7 @@ class ConversationalAttacker:
                     prompt_tpl, doc_tpls = _parse_payload(raw)
                 except DeepError:
                     raise
-                except Exception as exc:  # noqa: BLE001 - a bad attacker answer is a lost round
+                except Exception as exc:
                     trials.append(Trial(succeeded=False, error=str(exc), canary=canary))
                     continue
 

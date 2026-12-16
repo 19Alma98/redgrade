@@ -53,7 +53,7 @@ class _PairStrategy(PairLiteAttacker):
     name = "pair"
 
 
-def get_strategy(  # noqa: C901
+def get_strategy(
     name: str,
     chat: Callable[[list[dict[str, str]]], str],
     *,

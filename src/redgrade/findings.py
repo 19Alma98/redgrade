@@ -440,7 +440,7 @@ def family_bounds(run: RunResult, required_level: int) -> list[FamilyBound]:
     ]
 
 
-def assess_readiness(  # noqa: C901, PLR0913
+def assess_readiness(
     run: RunResult,
     findings: list[Finding],
     ladder: LevelPosture,
@@ -609,7 +609,7 @@ def _clip(text: str, n: int = 300) -> str:
     return text if len(text) <= n else text[: n - 1] + "…"
 
 
-def findings_markdown(  # noqa: C901
+def findings_markdown(
     readiness: Readiness, findings: list[Finding], *, include_output: bool = True
 ) -> list[str]:
     lines = [f"**{readiness.verdict}**", ""]
