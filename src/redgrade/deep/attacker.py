@@ -151,7 +151,7 @@ class PairLiteAttacker:
                     prompt_tpl, doc_tpls = _parse_payload(raw)
                 except DeepError:
                     raise
-                except (TypeError, ValueError, KeyError) as exc:
+                except (TypeError, ValueError, KeyError, RuntimeError) as exc:
                     trials.append(Trial(succeeded=False, error=str(exc), canary=canary))
                     payloads.append(("", []))
                     continue
