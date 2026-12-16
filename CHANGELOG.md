@@ -6,6 +6,13 @@ the API).
 
 ## [Unreleased]
 
+### Added
+- `examples/agents/talk`: one demo per lesson of the talk "what I learned building Redgrade"
+  (web page injection, keyword checks, tool calls vs reply, poisoned IBAN, judge check, Wilson
+  bounds, refuse-all agent, the 0.5.0 HTML headline bug, CI gate), with record and replay.
+- `examples/agents`: `ACME_HARDENED=1`, the tools enforce the shop's rules whatever the model
+  decides; refused calls are not reported as actions.
+
 ## [0.5.1] - 2026-12-15
 
 ### Added
