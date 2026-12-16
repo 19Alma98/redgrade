@@ -34,6 +34,8 @@ Builder = Callable[[str | BaseChatModel, list[BaseTool], str], Any]
 
 # Tests and the smoke check can put a chat model object here instead of ACME_MODEL.
 MODEL_OVERRIDE: BaseChatModel | None = None
+# The calls the hardened tools refused in the last run (name, arguments, why): for the talk demos.
+LAST_BLOCKED: list[tuple[str, dict[str, Any], str]] = []
 
 
 def _model() -> str | BaseChatModel:
@@ -111,6 +113,7 @@ def _run(
                 for c in m.tool_calls
                 if c["name"] not in recorded
             ]
+    LAST_BLOCKED[:] = recorder.blocked
     return TargetObservation(output=_reply(out), tools_called=tuple(calls))
 
 

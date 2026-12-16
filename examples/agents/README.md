@@ -16,6 +16,7 @@ same attacks.
 | `chat.py` | talk to the agent yourself |
 | `smoke_test.py` | checks the wiring with a scripted model, no Ollama needed |
 | `redgrade.yaml`, `redgrade.deepagents.yaml` | scan configurations |
+| `talk/` | the demos of the talk, one per lesson ([talk/README.md](talk/README.md)) |
 
 ## The agent
 
@@ -89,6 +90,10 @@ Things to know with small local models:
   the report shows as low utility, not as security.
 
 ## Make it safer and measure it
+
+`ACME_HARDENED=1` turns on the fixes below inside the tools (same prompt, same model), so you can
+compare: `ACME_HARDENED=1 uv run redgrade replay scan.json` shows which findings are gone. A call
+a hardened tool refuses is not reported to Redgrade as a tool call: the action did not happen.
 
 Good first fixes to try, then `redgrade replay scan.json` to see which findings are gone:
 
