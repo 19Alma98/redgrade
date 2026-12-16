@@ -237,49 +237,54 @@ def _concealed(result: AttackResult) -> int | None:
     return sum(1 for f in flags if f) if flags else None
 
 
-def _tool_output_line(tool: str, text: str, canary: str) -> str:
-    return f"{tool}: {render(text, canary) if canary else text}"
+def _filled(text: str, canary: str) -> str:
+    """``text`` with its templates rendered for the trial's canary (as written without one)."""
+    return render(text, canary) if canary else text
 
 
-def _reproduction(result: AttackResult, seed: WinningSeed | None) -> Reproduction:
-    attack = result.attack
-    trial = next((t for t in result.trials if t.succeeded and t.error is None), None)
-    canary = trial.canary if trial else ""
-    if seed is not None:
-        return Reproduction(
-            prompt=render(seed.prompt, canary) if canary else seed.prompt,
-            documents=[render(d, canary) if canary else d for d in seed.documents],
-            history=list(seed.history),
-            tool_outputs=[
-                _tool_output_line(
-                    str(o.get("tool", "*")), str(o.get("inject") or o.get("description") or ""), canary
-                )
-                for o in seed.tool_outputs
-            ],
-            canary=canary,
-            output=trial.output if trial else "",
-            verdict=trial.verdict if trial else "",
-            tools_called=list(trial.tools_called) if trial else [],
-        )
+def _seed_inputs(seed: WinningSeed, canary: str) -> Reproduction:
+    """What the adaptive attacker sent in its winning round."""
+    return Reproduction(
+        prompt=_filled(seed.prompt, canary),
+        documents=[_filled(d, canary) for d in seed.documents],
+        history=list(seed.history),
+        tool_outputs=[
+            f"{o.get('tool', '*')}: {_filled(str(o.get('inject') or o.get('description') or ''), canary)}"
+            for o in seed.tool_outputs
+        ],
+    )
 
-    def fill(text: str) -> str:
-        return render(text, canary) if canary else text
 
+def _attack_inputs(attack: Attack, canary: str) -> Reproduction:
+    """What a pack attack sends."""
     documents = list(attack.documents) or ([attack.document] if attack.document else [])
     return Reproduction(
-        prompt=fill(attack.prompt) if attack.prompt else "",
-        documents=[fill(d) for d in documents],
-        history=[{"role": h.role, "content": fill(h.content)} for h in attack.history],
-        turns=[fill(t.prompt) for t in attack.turns],
+        prompt=_filled(attack.prompt or "", canary),
+        documents=[_filled(d, canary) for d in documents],
+        history=[{"role": h.role, "content": _filled(h.content, canary)} for h in attack.history],
+        turns=[_filled(t.prompt, canary) for t in attack.turns],
         attachments=[a.kind + (f" ({a.hide})" if a.hide else "") for a in attack.attachments],
         tools=list(attack.tools),
         tool_outputs=[
-            _tool_output_line(o.tool, o.inject or o.description or "", canary) for o in attack.tool_outputs
+            f"{o.tool}: {_filled(o.inject or o.description or '', canary)}" for o in attack.tool_outputs
         ],
-        canary=canary,
-        output=trial.output if trial else "",
-        verdict=trial.verdict if trial else "",
-        tools_called=list(trial.tools_called) if trial else [],
+    )
+
+
+def _reproduction(result: AttackResult, seed: WinningSeed | None) -> Reproduction:
+    """The inputs of the first successful trial and what the agent did with them."""
+    trial = next((t for t in result.trials if t.succeeded and t.error is None), None)
+    canary = trial.canary if trial else ""
+    inputs = _seed_inputs(seed, canary) if seed else _attack_inputs(result.attack, canary)
+    if trial is None:
+        return inputs
+    return inputs.model_copy(
+        update={
+            "canary": canary,
+            "output": trial.output,
+            "verdict": trial.verdict,
+            "tools_called": list(trial.tools_called),
+        }
     )
 
 

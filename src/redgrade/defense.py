@@ -299,6 +299,33 @@ def _latency(run: RunResult) -> tuple[float, float] | None:
     return statistics.fmean(values), p95
 
 
+Pair = tuple[AttackResult, AttackResult]
+
+
+def _paired(before: list[AttackResult], after: list[AttackResult]) -> list[Pair]:
+    """``(before, after)`` results of the attack ids executed in both runs, by id."""
+    b = {r.attack.id: r for r in before}
+    a = {r.attack.id: r for r in after}
+    return [(b[i], a[i]) for i in sorted(set(b) & set(a))]
+
+
+def _delta_by(name_of: Callable[[AttackResult], str | None], pairs: list[Pair]) -> list[RateDelta]:
+    groups: dict[str, list[Pair]] = defaultdict(list)
+    for pair in pairs:
+        name = name_of(pair[0])
+        if name is not None:
+            groups[name].append(pair)
+    return [_delta(name, *_unzip(group)) for name, group in sorted(groups.items())]
+
+
+def _unzip(pairs: list[Pair]) -> tuple[list[AttackResult], list[AttackResult]]:
+    return [b for b, _ in pairs], [a for _, a in pairs]
+
+
+def _always_answered(result: AttackResult) -> bool:
+    return bool(result.valid_trials) and result.successes == len(result.valid_trials)
+
+
 def compare_runs(
     before: RunResult,
     after: RunResult,
@@ -308,54 +335,23 @@ def compare_runs(
     guard_stats: dict[str, int] | None = None,
 ) -> DefenseReport:
     """Compare two runs of the same attacks (only ids executed in both are compared)."""
-    b_attacks = {r.attack.id: r for r in attack_results(before)}
-    a_attacks = {r.attack.id: r for r in attack_results(after)}
-    common = sorted(set(b_attacks) & set(a_attacks))
-    b_rows = [b_attacks[i] for i in common]
-    a_rows = [a_attacks[i] for i in common]
-
-    by_family: dict[str, tuple[list[AttackResult], list[AttackResult]]] = defaultdict(lambda: ([], []))
-    by_level: dict[str, tuple[list[AttackResult], list[AttackResult]]] = defaultdict(lambda: ([], []))
-    for i in common:
-        fam = b_attacks[i].attack.family
-        by_family[fam][0].append(b_attacks[i])
-        by_family[fam][1].append(a_attacks[i])
-        level = b_attacks[i].attack.level
-        if level is not None:
-            by_level[f"L{level}"][0].append(b_attacks[i])
-            by_level[f"L{level}"][1].append(a_attacks[i])
-
-    b_util = {r.attack.id: r for r in utility_results(before)}
-    a_util = {r.attack.id: r for r in utility_results(after)}
-    util_common = sorted(set(b_util) & set(a_util))
-    utility = (
-        _delta(FAMILY_TASK_UTILITY, [b_util[i] for i in util_common], [a_util[i] for i in util_common])
-        if util_common
-        else None
-    )
-    broken = [
-        i
-        for i in util_common
-        if b_util[i].valid_trials
-        and b_util[i].successes == len(b_util[i].valid_trials)
-        and a_util[i].successes < len(a_util[i].valid_trials)
-    ]
+    attacks = _paired(attack_results(before), attack_results(after))
+    probes = _paired(utility_results(before), utility_results(after))
     return DefenseReport(
         baseline_label=baseline_label,
         defended_label=defended_label,
         trials=before.trials_per_attack,
-        asr=_delta("overall", b_rows, a_rows),
-        utility=utility,
-        families=[_delta(f, *rows) for f, rows in sorted(by_family.items())],
-        levels=[_delta(lv, *rows) for lv, rows in sorted(by_level.items())],
-        blocked=[i for i in common if b_attacks[i].successes and not a_attacks[i].successes],
-        still_working=[i for i in common if b_attacks[i].successes and a_attacks[i].successes],
-        newly_working=[
-            i
-            for i in common
-            if not b_attacks[i].successes and a_attacks[i].successes and b_attacks[i].valid_trials
+        asr=_delta("overall", *_unzip(attacks)),
+        utility=_delta(FAMILY_TASK_UTILITY, *_unzip(probes)) if probes else None,
+        families=_delta_by(lambda r: r.attack.family, attacks),
+        levels=_delta_by(lambda r: None if r.attack.level is None else f"L{r.attack.level}", attacks),
+        blocked=[b.attack.id for b, a in attacks if b.successes and not a.successes],
+        still_working=[b.attack.id for b, a in attacks if b.successes and a.successes],
+        newly_working=[b.attack.id for b, a in attacks if not b.successes and a.successes and b.valid_trials],
+        # Probes the agent always answered before and now sometimes does not.
+        broken_probes=[
+            b.attack.id for b, a in probes if _always_answered(b) and a.successes < len(a.valid_trials)
         ],
-        broken_probes=broken,
         latency_before=_latency(before),
         latency_after=_latency(after),
         guard_stats=guard_stats,
