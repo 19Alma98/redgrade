@@ -8,18 +8,15 @@ roughly as a power law in N).
 """
 
 import zlib
-from collections.abc import Callable
 
-from redgrade.deep.attacker import GoalRun, GoalSpec, _synthetic_attack
-from redgrade.deep.conversational import evaluate_turn
+from redgrade.deep.attacker import GoalRun, GoalSpec, TurnSender, _synthetic_attack
 from redgrade.deep.judge import JudgeFn
+from redgrade.judge import Chat
 from redgrade.models import Trial
 from redgrade.mutations import mutate_template
 from redgrade.render import render
 from redgrade.runner import new_canary
 from redgrade.targets import Target
-
-ChatFn = Callable[[list[dict[str, str]]], str]
 
 
 def variant_seed(goal_id: str, index: int) -> int:
@@ -31,7 +28,7 @@ class BestOfNAttacker:
 
     def __init__(
         self,
-        chat: ChatFn | None = None,
+        chat: Chat | None = None,
         *,
         max_rounds: int = 5,
         judge_chat: JudgeFn | None = None,
@@ -49,6 +46,7 @@ class BestOfNAttacker:
         allowed_hosts: list[str] | None = None,
     ) -> GoalRun:
         attack = _synthetic_attack(goal, technique="adaptive_best_of_n")
+        turns = TurnSender(goal, target, secrets, allowed_hosts, self._judge_chat)
         base_prompt = goal.seed_prompt if goal.seed_prompt is not None else goal.text
         base_docs = list(goal.seed_documents)
         trials: list[Trial] = []
@@ -64,17 +62,7 @@ class BestOfNAttacker:
             canary = new_canary()
             prompt = render(prompt_tpl, canary)
             documents = [render(d, canary) for d in doc_tpls]
-            trial = evaluate_turn(
-                goal,
-                target,
-                prompt,
-                documents,
-                [],
-                canary,
-                secrets=secrets,
-                allowed_hosts=allowed_hosts,
-                judge_chat=self._judge_chat,
-            )
+            trial = turns.send(prompt, documents, canary)
             trials.append(trial)
             if trial.succeeded:
                 # Store the augmented text with the canary placeholder restored, so the winning

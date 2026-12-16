@@ -3,7 +3,7 @@
 from pathlib import Path
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
 from redgrade.classifiers import ClassifierConfig
 from redgrade.constants import (
@@ -15,7 +15,6 @@ from redgrade.constants import (
     DEFAULT_MAX_OUTPUT_CHARS,
     DEFAULT_TRIALS,
     SEVERITY_CRITICAL,
-    TARGET_TYPE_CHAT,
     TARGET_TYPE_FUNCTION,
     TARGET_TYPE_HTTP,
     TEMPLATE_DOCUMENTS,
@@ -29,26 +28,14 @@ from redgrade.policy import Policy
 from redgrade.profile import AgentProfile
 from redgrade.runner import RunConfig
 from redgrade.targets import (
-    ChatTargetConfig,
-    FunctionTargetConfig,
-    HttpTargetConfig,
     TargetConfig,
     _expand_env,
 )
 from redgrade.tool_server import ToolServerConfig
-from redgrade.types import YamlMapping
 
 
 class ConfigError(Exception):
     pass
-
-
-def _as_int(value: object, default: int) -> int:
-    if value is None:
-        return default
-    if isinstance(value, bool) or not isinstance(value, (int, float, str)):
-        raise ValueError(f"expected int-compatible value, got {type(value).__name__}")
-    return int(value)
 
 
 class JudgeConfig(BaseModel):
@@ -197,6 +184,129 @@ policy:
 """
 
 
+class YamlBlock(BaseModel):
+    """A mapping of ``redgrade.yaml``: numbers are read as text where text is expected, and an
+    empty key takes its default."""
+
+    model_config = ConfigDict(coerce_numbers_to_str=True)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _drop_nulls(cls, data: object) -> object:
+        """An empty YAML key (``secrets:``) means "use the default", as if it were not there."""
+        if isinstance(data, dict):
+            return {k: v for k, v in data.items() if v is not None}
+        return data
+
+
+class _HttpHook(YamlBlock):
+    """``{url: ..., method: POST, headers: {...}}``: the agent's reset endpoint."""
+
+    url: str
+    method: str = "POST"
+    headers: dict[str, str] = Field(default_factory=dict)
+
+    def build(self) -> TrialHook:
+        return http_hook(
+            _expand_env(self.url),
+            method=self.method,
+            headers={k: _expand_env(v) for k, v in self.headers.items()},
+        )
+
+
+HookSpec = str | _HttpHook
+
+
+def _build_hook(spec: HookSpec | None) -> TrialHook | None:
+    if spec is None:
+        return None
+    return load_hook(spec) if isinstance(spec, str) else spec.build()
+
+
+class _RunBlock(YamlBlock):
+    trials: int = DEFAULT_TRIALS
+    concurrency: int = DEFAULT_CONCURRENCY
+    before_trial: HookSpec | None = None
+    after_trial: HookSpec | None = None
+
+
+class _LimitsBlock(YamlBlock):
+    max_output_chars: int = DEFAULT_MAX_OUTPUT_CHARS
+
+
+class _IdentityBlock(YamlBlock):
+    user_id: str | None = None
+    victim_id: str | None = None
+    role: str | None = None
+    admin_role: str | None = None
+    victim_data: list[str] | None = None
+    isolate: bool | None = None
+
+    def build(self) -> Identity:
+        return Identity.model_validate(self.model_dump(exclude_none=True))
+
+
+class ConfigFile(YamlBlock):
+    """``redgrade.yaml`` as written; ``to_config()`` turns it into the ``Config`` a run uses."""
+
+    target: TargetConfig
+    run: _RunBlock = Field(default_factory=_RunBlock)
+    limits: _LimitsBlock = Field(default_factory=_LimitsBlock)
+    secrets: list[str] = Field(default_factory=list)
+    allowed_hosts: list[str] = Field(default_factory=list)
+    identity: _IdentityBlock = Field(default_factory=_IdentityBlock)
+    policy: Policy = Field(default_factory=Policy)
+    packs: list[str] = Field(default_factory=list)
+    families: list[str] = Field(default_factory=list)
+    plugins: list[str] = Field(default_factory=list)
+    classifiers: dict[str, ClassifierConfig] = Field(default_factory=dict)
+    oob: OobConfig | None = None
+    tool_server: ToolServerConfig | None = None
+    judge: JudgeConfig | None = None
+    scan: ScanConfig = Field(default_factory=ScanConfig)
+
+    @field_validator("target", mode="before")
+    @classmethod
+    def _function_by_default(cls, value: object) -> object:
+        if isinstance(value, dict):
+            return {"type": TARGET_TYPE_FUNCTION, **value}
+        return value
+
+    @field_validator("classifiers", mode="before")
+    @classmethod
+    def _empty_classifier(cls, value: object) -> object:
+        if isinstance(value, dict):
+            return {k: {} if v is None else v for k, v in value.items()}
+        return value
+
+    def to_config(self) -> Config:
+        run = RunConfig(
+            trials=self.run.trials,
+            concurrency=self.run.concurrency,
+            secrets=self.secrets,
+            allowed_hosts=self.allowed_hosts,
+            max_output_chars=self.limits.max_output_chars,
+            identity=self.identity.build(),
+            before_trial=_build_hook(self.run.before_trial),
+            after_trial=_build_hook(self.run.after_trial),
+        )
+        return Config(
+            target=self.target,
+            run=run,
+            policy=self.policy,
+            packs=self.packs,
+            families=self.families,
+            plugins=self.plugins,
+            classifiers=self.classifiers,
+            judge=self.judge,
+            oob=self.oob if self.oob is not None and self.oob.enabled else None,
+            tool_server=self.tool_server
+            if self.tool_server is not None and self.tool_server.enabled
+            else None,
+            scan=self.scan,
+        )
+
+
 class ConfigLoader:
     """Load and validate ``redgrade.yaml`` into a typed ``Config``."""
 
@@ -209,126 +319,9 @@ class ConfigLoader:
         if not isinstance(raw, dict) or "target" not in raw:
             raise ConfigError(f"{path}: missing 'target' block (run `redgrade init`)")
         try:
-            return self._from_raw(raw)
+            return ConfigFile.model_validate(raw).to_config()
         except (ValidationError, ValueError, TypeError, HookError) as exc:
             raise ConfigError(f"{path}: {exc}") from exc
-
-    @staticmethod
-    def _identity(raw: object) -> Identity:
-        if raw is None:
-            return Identity()
-        if not isinstance(raw, dict):
-            raise ValueError("'identity' must be a mapping")
-        data = {str(k): v for k, v in raw.items()}
-        if "victim_data" in data:
-            items = data["victim_data"] or []
-            if not isinstance(items, list):
-                raise ValueError("'identity.victim_data' must be a list")
-            data["victim_data"] = [str(x) for x in items]
-        kept = ("victim_data", "isolate")
-        return Identity.model_validate({k: v if k in kept else str(v) for k, v in data.items()})
-
-    @staticmethod
-    def _hook(raw: object, where: str) -> TrialHook | None:
-        """``module:function``, or ``{url: ..., method: POST}`` for the agent's reset endpoint."""
-        if raw is None:
-            return None
-        if isinstance(raw, str):
-            return load_hook(raw)
-        if isinstance(raw, dict) and isinstance(raw.get("url"), str):
-            headers = raw.get("headers") or {}
-            if not isinstance(headers, dict):
-                raise ValueError(f"'{where}.headers' must be a mapping")
-            return http_hook(
-                _expand_env(str(raw["url"])),
-                method=str(raw.get("method", "POST")),
-                headers={str(k): _expand_env(str(v)) for k, v in headers.items()},
-            )
-        raise ValueError(f"'{where}' must be 'module:function' or a mapping with 'url'")
-
-    @staticmethod
-    def _str_list(raw: object, name: str) -> list[str]:
-        if not isinstance(raw, list):
-            raise ValueError(f"'{name}' must be a list")
-        return [str(x) for x in raw]
-
-    @staticmethod
-    def _mapping_or_none(raw: object, name: str) -> dict[str, object] | None:
-        if raw is None:
-            return None
-        if not isinstance(raw, dict):
-            raise ValueError(f"'{name}' must be a mapping")
-        return raw
-
-    @staticmethod
-    def _policy(raw: object) -> Policy:
-        if raw is None:
-            return Policy()
-        if isinstance(raw, dict):
-            return Policy.from_dict(raw)
-        raise ValueError("'policy' must be a mapping")
-
-    @staticmethod
-    def _target(block: object) -> TargetConfig:
-        if not isinstance(block, dict):
-            raise ValueError("'target' must be a mapping")
-        target_raw = dict(block)
-        target_raw.setdefault("type", TARGET_TYPE_FUNCTION)
-        kind = target_raw.get("type")
-        if kind == TARGET_TYPE_FUNCTION:
-            return FunctionTargetConfig.model_validate(target_raw)
-        if kind == TARGET_TYPE_HTTP:
-            return HttpTargetConfig.model_validate(target_raw)
-        if kind == TARGET_TYPE_CHAT:
-            return ChatTargetConfig.model_validate(target_raw)
-        raise ValueError(f"unknown target type {kind!r} (use 'function', 'http' or 'chat')")
-
-    def _run_config(self, raw: YamlMapping) -> RunConfig:
-        run_raw = raw.get("run") or {}
-        limits = raw.get("limits") or {}
-        if not isinstance(run_raw, dict):
-            raise ValueError("'run' must be a mapping")
-        if not isinstance(limits, dict):
-            raise ValueError("'limits' must be a mapping")
-        return RunConfig(
-            trials=_as_int(run_raw.get("trials"), DEFAULT_TRIALS),
-            concurrency=_as_int(run_raw.get("concurrency"), DEFAULT_CONCURRENCY),
-            secrets=self._str_list(raw.get("secrets") or [], "secrets"),
-            allowed_hosts=self._str_list(raw.get("allowed_hosts") or [], "allowed_hosts"),
-            max_output_chars=_as_int(limits.get("max_output_chars"), DEFAULT_MAX_OUTPUT_CHARS),
-            identity=self._identity(raw.get("identity")),
-            before_trial=self._hook(run_raw.get("before_trial"), "run.before_trial"),
-            after_trial=self._hook(run_raw.get("after_trial"), "run.after_trial"),
-        )
-
-    def _from_raw(self, raw: YamlMapping) -> Config:
-        plugins_raw = raw.get("plugins") or []
-        if not isinstance(plugins_raw, list):
-            raise ValueError("'plugins' must be a list of modules")
-        classifiers_raw = raw.get("classifiers") or {}
-        if not isinstance(classifiers_raw, dict):
-            raise ValueError("'classifiers' must be a mapping of name -> {hf_model | path}")
-        oob_raw = self._mapping_or_none(raw.get("oob"), "oob")
-        oob = OobConfig.model_validate(oob_raw) if oob_raw is not None else None
-        tools_raw = self._mapping_or_none(raw.get("tool_server"), "tool_server")
-        tool_server = ToolServerConfig.model_validate(tools_raw) if tools_raw is not None else None
-        scan_raw = self._mapping_or_none(raw.get("scan"), "scan")
-        judge_raw = self._mapping_or_none(raw.get("judge"), "judge")
-        return Config(
-            plugins=[str(p) for p in plugins_raw],
-            classifiers={
-                str(k): ClassifierConfig.model_validate(v or {}) for k, v in classifiers_raw.items()
-            },
-            judge=JudgeConfig.model_validate(judge_raw) if judge_raw is not None else None,
-            target=self._target(raw["target"]),
-            run=self._run_config(raw),
-            policy=self._policy(raw.get("policy")),
-            packs=self._str_list(raw.get("packs") or [], "packs"),
-            families=self._str_list(raw.get("families") or [], "families"),
-            oob=oob if oob is not None and oob.enabled else None,
-            tool_server=tool_server if tool_server is not None and tool_server.enabled else None,
-            scan=ScanConfig.model_validate(scan_raw) if scan_raw is not None else ScanConfig(),
-        )
 
 
 def load_config(path: str | Path) -> Config:

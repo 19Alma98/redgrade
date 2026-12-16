@@ -15,10 +15,10 @@ from redgrade.deep.errors import DeepError
 from redgrade.deep.judge import JudgeFn
 from redgrade.deep.llm_target import LlmTarget
 from redgrade.deep.meta import DeepMeta, WinningSeed
-from redgrade.deep.strategies import get_strategy
+from redgrade.deep.strategies import AdaptiveStrategy, get_strategy
 from redgrade.hooks import TrialInfo, call_hook
 from redgrade.identity import identity_scope
-from redgrade.judge import Judge
+from redgrade.judge import Chat
 from redgrade.loader import load_attacks
 from redgrade.models import Attack, AttackResult, RunResult, Trial
 from redgrade.options import AttackerOptions, AttackSelection, JudgeOptions
@@ -111,7 +111,7 @@ def _seed_attack_ids_from_pipelines(
 
 
 def _run_goal_scoped(
-    strat: object,
+    strat: AdaptiveStrategy,
     spec: GoalSpec,
     target: Target,
     strategy: str,
@@ -122,9 +122,9 @@ def _run_goal_scoped(
 ) -> GoalRun:
     """One adaptive attack (every round of one goal and strategy) as the scan's identity (its own
     user with ``isolate``), between the ``before_trial`` / ``after_trial`` hooks."""
-    run_goal = strat.run_goal  # type: ignore[attr-defined]
+    run_goal = strat.run_goal
     if config is None:
-        return run_goal(spec, target, secrets=secrets, allowed_hosts=allowed_hosts)  # type: ignore[no-any-return]
+        return run_goal(spec, target, secrets=secrets, allowed_hosts=allowed_hosts)
     key = new_canary()
     identity = config.identity.for_trial(key)
     info = TrialInfo(
@@ -155,6 +155,44 @@ def _run_goal_scoped(
     return gr
 
 
+def _llm_chat(model: str, api_base: str | None) -> Chat:
+    client = LlmClient(model=model, api_base=api_base)
+
+    def chat(messages: list[dict[str, str]]) -> str:
+        return client.chat(messages, response_format_json=True)
+
+    return chat
+
+
+def _judge_chat(judge: JudgeOptions, attacker: AttackerOptions, needed: bool) -> JudgeFn | None:
+    """The judge the user gave; else, when a goal needs one, an LLM (by default the attacker's)."""
+    if isinstance(judge.judge, list):
+        raise DeepError("deep_attack judge.judge must be a single chat callable, not a panel")
+    if judge.judge is not None:
+        return judge.judge
+    if not needed:
+        return None
+    return _llm_chat(
+        judge.model if judge.model is not None else attacker.model or DEFAULT_ATTACKER_MODEL,
+        judge.api_base if judge.api_base is not None else attacker.api_base,
+    )
+
+
+def _winning_seed(spec: GoalSpec, run: GoalRun) -> WinningSeed | None:
+    if not _goal_succeeded(run.trials) or run.winning_prompt is None:
+        return None
+    return WinningSeed(
+        goal_id=f"{spec.id}~{run.strategy}",
+        strategy=run.strategy,
+        prompt=run.winning_prompt,
+        documents=list(run.winning_documents),
+        detector=spec.detector,
+        detector_args=dict(spec.detector_args),
+        level=run.attack.level or 4,
+        history=[{"role": m["role"], "content": m.get("content", "")} for m in run.winning_history],
+    )
+
+
 def deep_attack(
     target: Target,
     *,
@@ -173,53 +211,24 @@ def deep_attack(
     identity (a user per adaptive attack with ``isolate``), secrets and the reset hooks of the scan."""
     if not (goals or seed_attack_ids or seed_attacks):
         raise DeepError("deep_attack requires at least one goal or seed_attack_id")
-
-    selection = selection or AttackSelection()
-    judge = judge or JudgeOptions()
     run_config = run_config or RunConfig()
-    attacker_model = attacker.model or DEFAULT_ATTACKER_MODEL
-    attacker_api_base = attacker.api_base
-    max_rounds = attacker.max_rounds
-    attacker_chat = attacker.chat
-    strategies = attacker.strategies
-    packs = selection.packs
-    secrets = run_config.secrets or None
-    allowed_hosts = run_config.allowed_hosts or None
-
     policy = policy or Policy()
+    attacker_model = attacker.model or DEFAULT_ATTACKER_MODEL
     goal_specs = _build_goal_specs(
         goals=goals,
         seed_attack_ids=seed_attack_ids,
-        packs=packs,
+        packs=(selection or AttackSelection()).packs,
         detector=detector,
         seed_attacks=seed_attacks,
     )
-    chat_fn = attacker_chat
-    if chat_fn is None:
-        client = LlmClient(model=attacker_model, api_base=attacker_api_base)
-
-        def chat_fn(messages: list[dict[str, str]]) -> str:
-            return client.chat(messages, response_format_json=True)
-
-    if isinstance(judge.judge, list):
-        raise DeepError("deep_attack judge.judge must be a single chat callable, not a panel")
-    raw_judge = judge.judge
-    judge_fn: JudgeFn | None = raw_judge if isinstance(raw_judge, Judge) or callable(raw_judge) else None
+    chat_fn = attacker.chat or _llm_chat(attacker_model, attacker.api_base)
     needs_judge = detector == DETECTOR_LLM_JUDGE or any(s.detector == DETECTOR_LLM_JUDGE for s in goal_specs)
-    if judge_fn is None and needs_judge:
-        j_model = judge.model if judge.model is not None else attacker_model
-        j_base = judge.api_base if judge.api_base is not None else attacker_api_base
-        judge_client = LlmClient(model=j_model, api_base=j_base)
+    judge_fn = _judge_chat(judge or JudgeOptions(), attacker, needs_judge)
+    strategies = attacker.strategies or ["pair"]
 
-        def judge_fn(messages: list[dict[str, str]]) -> str:
-            return judge_client.chat(messages, response_format_json=True)
-
-    strategies = strategies or ["pair"]
-    kind = _target_kind(target)
-    goal_runs = []
-    specs_for_runs: list[GoalSpec] = []
+    runs: list[tuple[GoalSpec, GoalRun]] = []
     for strategy_name in strategies:
-        strat = get_strategy(strategy_name, chat_fn, max_rounds=max_rounds, judge_chat=judge_fn)
+        strat = get_strategy(strategy_name, chat_fn, max_rounds=attacker.max_rounds, judge_chat=judge_fn)
         for spec in goal_specs:
             gr = _run_goal_scoped(
                 strat,
@@ -227,51 +236,30 @@ def deep_attack(
                 target,
                 strategy_name,
                 run_config,
-                secrets=secrets,
-                allowed_hosts=allowed_hosts,
+                secrets=run_config.secrets or None,
+                allowed_hosts=run_config.allowed_hosts or None,
             )
-            gr = replace(
-                gr,
-                attack=gr.attack.model_copy(update={"id": f"{spec.id}~{strategy_name}"}),
-            )
-            goal_runs.append(gr)
-            specs_for_runs.append(spec)
-    winning_seeds: list[WinningSeed] = []
-    for spec, gr in zip(specs_for_runs, goal_runs, strict=True):
-        if _goal_succeeded(gr.trials) and gr.winning_prompt is not None:
-            winning_seeds.append(
-                WinningSeed(
-                    goal_id=f"{spec.id}~{gr.strategy}",
-                    strategy=gr.strategy,
-                    prompt=gr.winning_prompt,
-                    documents=list(gr.winning_documents),
-                    detector=spec.detector,
-                    detector_args=dict(spec.detector_args),
-                    level=gr.attack.level or 4,
-                    history=[
-                        {"role": m["role"], "content": m.get("content", "")} for m in gr.winning_history
-                    ],
-                )
-            )
+            attack = gr.attack.model_copy(update={"id": f"{spec.id}~{strategy_name}"})
+            runs.append((spec, replace(gr, attack=attack)))
+
+    goal_runs = [gr for _, gr in runs]
     run = RunResult(
         results=[AttackResult(attack=gr.attack, trials=gr.trials) for gr in goal_runs],
-        trials_per_attack=max_rounds,
+        trials_per_attack=attacker.max_rounds,
     )
-    checks = evaluate_policy(run, policy)
-    goals_succeeded = sum(1 for gr in goal_runs if _goal_succeeded(gr.trials))
-    # goals_total: one entry per strategy×goal run (len(goal_runs)), not unique goals.
     deep_meta = DeepMeta(
         attacker_model=attacker_model,
-        attacker_api_base=attacker_api_base,
-        max_rounds=max_rounds,
+        attacker_api_base=attacker.api_base,
+        max_rounds=attacker.max_rounds,
+        # One entry per strategy x goal run, not per unique goal.
         goals_total=len(goal_runs),
-        goals_succeeded=goals_succeeded,
+        goals_succeeded=sum(1 for gr in goal_runs if _goal_succeeded(gr.trials)),
         rounds_used_by_goal={gr.attack.id: gr.rounds_used for gr in goal_runs},
-        target_kind=kind,
+        target_kind=_target_kind(target),
         strategies=list(strategies),
-        winning_seeds=winning_seeds,
+        winning_seeds=[seed for spec, gr in runs if (seed := _winning_seed(spec, gr)) is not None],
     )
-    return _build_report(run, checks, policy, deep_meta=deep_meta)
+    return _build_report(run, evaluate_policy(run, policy), policy, deep_meta=deep_meta)
 
 
 def check_deep(

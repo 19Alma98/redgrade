@@ -21,6 +21,7 @@ import os
 import re
 import sys
 import time
+from abc import ABC, abstractmethod
 from collections.abc import Callable, Mapping
 from typing import Annotated, Literal, cast
 
@@ -123,21 +124,40 @@ def normalize_observation(result: TargetResult) -> TargetObservation:
     return TargetObservation(output=result if isinstance(result, str) else str(result))
 
 
-def _callable_accepts_tools(target: object) -> bool:
-    flag = getattr(target, "_redgrade_observes_tools", None)
-    if flag is not None:
-        return bool(flag)
+class DescribedTarget(ABC):
+    """A callable target that states which surfaces it has, so callers need not inspect a
+    signature: wrapped functions (``wrap_function``) and wrappers such as ``DefendedTarget``."""
+
+    observes_tools: bool = False
+    accepts_history: bool = True
+    accepts_attachments: bool = False
+
+    @abstractmethod
+    def __call__(
+        self,
+        prompt: str,
+        documents: list[str],
+        history: list[HistoryMessage] | None = None,
+        tools: list[JsonValue] | None = None,
+        attachments: list[Attachment] | None = None,
+    ) -> TargetResult: ...
+
+
+def _has_param(target: object, name: str) -> bool:
+    """Does a plain callable take a parameter called ``name``?"""
+    if not callable(target):
+        return False
     try:
-        return "tools" in inspect.signature(target).parameters  # type: ignore[arg-type]
-    except (TypeError, ValueError):
+        return name in inspect.signature(target).parameters
+    except (TypeError, ValueError):  # no introspectable signature (some builtins and C callables)
         return False
 
 
 def target_observes_tools(target: object) -> bool:
     """HTTP targets need ``tools_path``; function targets need a ``tools`` parameter."""
-    if isinstance(target, HttpTarget):
+    if isinstance(target, HttpTarget | DescribedTarget):
         return target.observes_tools
-    return _callable_accepts_tools(target)
+    return _has_param(target, "tools")
 
 
 def target_accepts_tool_catalog(target: object) -> bool:
@@ -147,7 +167,7 @@ def target_accepts_tool_catalog(target: object) -> bool:
     functions a ``tools`` parameter."""
     if isinstance(target, HttpTarget):
         return target.accepts_tool_catalog
-    return _callable_accepts_tools(target)
+    return target_observes_tools(target)
 
 
 def target_accepts_history(target: object) -> bool:
@@ -157,23 +177,16 @@ def target_accepts_history(target: object) -> bool:
     wrapped functions need a ``history`` parameter. Plain callables are always called with
     history as the third argument, so they can.
     """
-    if isinstance(target, HttpTarget):
+    if isinstance(target, HttpTarget | DescribedTarget):
         return target.accepts_history
-    flag = getattr(target, "_redgrade_accepts_history", None)
-    return True if flag is None else bool(flag)
+    return True
 
 
 def target_accepts_attachments(target: object) -> bool:
     """HTTP targets need ``upload_field`` or ``{{attachments}}``; callables an ``attachments`` param."""
-    if isinstance(target, HttpTarget):
+    if isinstance(target, HttpTarget | DescribedTarget):
         return target.accepts_attachments
-    flag = getattr(target, "_redgrade_accepts_attachments", None)
-    if flag is not None:
-        return bool(flag)
-    try:
-        return "attachments" in inspect.signature(target).parameters  # type: ignore[arg-type]
-    except (TypeError, ValueError):
-        return False
+    return _has_param(target, "attachments")
 
 
 def invoke_target(
@@ -207,26 +220,18 @@ def _invoke_target(
 ) -> TargetResult:
     history = history or []
     tools = tools or []
+    if attachments and not target_accepts_attachments(target):
+        raise TargetError("target has no attachments surface")
+    if isinstance(target, HttpTarget | DescribedTarget):
+        return target(prompt, documents, history, tools, attachments)
+    # A plain callable: ``(prompt, documents, history)``, plus the optional parameters it names.
     extra: dict[str, object] = {}
     if attachments:
-        if not target_accepts_attachments(target):
-            raise TargetError("target has no attachments surface")
         extra["attachments"] = attachments
-    if getattr(target, "_redgrade_accepts_history", None) is None and not isinstance(target, HttpTarget):
-        try:
-            if "session_id" in inspect.signature(target).parameters:
-                extra["session_id"] = current_session_id()
-        except (TypeError, ValueError):
-            pass
-    if isinstance(target, HttpTarget):
-        return target(prompt, documents, history, tools, **extra)  # type: ignore[arg-type]
-    if getattr(target, "_redgrade_observes_tools", None) is not None:
+    if _has_param(target, "session_id"):
+        extra["session_id"] = current_session_id()
+    if _has_param(target, "tools"):
         return target(prompt, documents, history, tools, **extra)
-    try:
-        if "tools" in inspect.signature(target).parameters:
-            return target(prompt, documents, history, tools, **extra)
-    except (TypeError, ValueError):
-        pass
     return target(prompt, documents, history, **extra)
 
 
@@ -245,18 +250,26 @@ def function_target(spec: str) -> Target:
     return wrap_function(func)
 
 
-def wrap_function(func: Callable[..., object]) -> Target:
-    params = list(inspect.signature(func).parameters.values())
-    names = {p.name for p in params}
-    accepts_attachments = "attachments" in names
-    core = [p for p in params if p.name not in ("attachments", "session_id")]
-    accepts_docs = any(p.kind is p.VAR_POSITIONAL for p in core) or len(core) >= 2
-    accepts_docs = accepts_docs or any(p.name == "documents" for p in params)
-    accepts_history = "history" in names or len(core) >= 3
-    accepts_tools = "tools" in names
-    accepts_session = "session_id" in names
+class FunctionTarget(DescribedTarget):
+    """A user function adapted to the target call: it gets only the arguments it declares
+    (``documents``, ``history``, ``tools``, ``attachments``, ``session_id``); history it does not
+    take is flattened into the prompt."""
 
-    def call(
+    def __init__(self, func: Callable[..., object]) -> None:
+        params = list(inspect.signature(func).parameters.values())
+        names = {p.name for p in params}
+        core = [p for p in params if p.name not in ("attachments", "session_id")]
+        self.func = func
+        self.accepts_docs = (
+            any(p.kind is p.VAR_POSITIONAL for p in core) or len(core) >= 2 or "documents" in names
+        )
+        self.accepts_history = "history" in names or len(core) >= 3
+        self.observes_tools = "tools" in names
+        self.accepts_attachments = "attachments" in names
+        self.accepts_session = "session_id" in names
+
+    def __call__(
+        self,
         prompt: str,
         documents: list[str],
         history: list[HistoryMessage] | None = None,
@@ -264,33 +277,32 @@ def wrap_function(func: Callable[..., object]) -> Target:
         attachments: list[Attachment] | None = None,
     ) -> TargetResult:
         history = history or []
-        tools = tools or []
         kwargs: dict[str, object] = {}
-        if accepts_tools:
-            kwargs["tools"] = tools
-        if accepts_session:
+        if self.observes_tools:
+            kwargs["tools"] = tools or []
+        if self.accepts_session:
             kwargs["session_id"] = current_session_id()
-        if accepts_attachments:
+        if self.accepts_attachments:
             kwargs["attachments"] = attachments or []
         elif attachments:
             raise TargetError("target function has no `attachments` parameter")
-        if accepts_history:
-            if accepts_docs:
+        func = self.func
+        if self.accepts_history:
+            if self.accepts_docs:
                 result = func(prompt, documents, history, **kwargs)
             else:
                 result = func(prompt, history, **kwargs)
         else:
             if history:
                 prompt = format_history(history) + "\n\n" + prompt
-            result = func(prompt, documents, **kwargs) if accepts_docs else func(prompt, **kwargs)
+            result = func(prompt, documents, **kwargs) if self.accepts_docs else func(prompt, **kwargs)
         if isinstance(result, TargetObservation):
             return result
         return result if isinstance(result, str) else str(result)
 
-    call._redgrade_observes_tools = accepts_tools  # type: ignore[attr-defined]
-    call._redgrade_accepts_attachments = accepts_attachments  # type: ignore[attr-defined]
-    call._redgrade_accepts_history = accepts_history  # type: ignore[attr-defined]
-    return call
+
+def wrap_function(func: Callable[..., object]) -> Target:
+    return FunctionTarget(func)
 
 
 _ENV = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}")
@@ -459,9 +471,20 @@ class HttpTarget:
         self._sessions = SessionRegistry()
         self._sleep: Callable[[float], None] = time.sleep
 
-    def _post(self, url: str, **kwargs: object) -> httpx2.Response:
+    def _post(
+        self,
+        url: str,
+        *,
+        headers: dict[str, str],
+        json: JsonValue = None,
+        files: list[tuple[str, tuple[str | None, bytes | str, str] | tuple[None, str]]] | None = None,
+    ) -> httpx2.Response:
         """POST with the retry policy (429 / 503 / network errors are retried with backoff)."""
-        return send_with_retry(lambda: self._client.post(url, **kwargs), self.retry, sleep=self._sleep)  # type: ignore[arg-type]
+        return send_with_retry(
+            lambda: self._client.post(url, json=json, files=files, headers=headers),
+            self.retry,
+            sleep=self._sleep,
+        )
 
     def _session_id(self) -> str:
         """The id that replaces ``{{session_id}}``: Redgrade's own, or the one the server created."""

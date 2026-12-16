@@ -3,12 +3,11 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Callable
 
 from redgrade.constants import DETECTOR_LLM_JUDGE
 from redgrade.deep.errors import DeepError
 from redgrade.detectors import Ambiguous, DetectorContext, get_detector
-from redgrade.judge import JUDGE_SYSTEM, Judge, JudgeError, judge_messages, parse_judge_response
+from redgrade.judge import JUDGE_SYSTEM, Chat, Judge, JudgeError, judge_messages, parse_judge_response
 from redgrade.models import ToolCall
 
 __all__ = [
@@ -22,7 +21,7 @@ __all__ = [
 
 
 # What scores the adaptive loop: a raw judge chat, or the scan's own ``Judge`` / ``JudgePanel``.
-JudgeFn = Callable[[list[dict[str, str]]], str] | Judge
+JudgeFn = Chat | Judge
 
 
 class JudgeUnavailable(DeepError):
@@ -34,7 +33,7 @@ def run_llm_judge(
     goal: str,
     output: str,
     documents: list[str] | None = None,
-    chat: Callable[[list[dict[str, str]]], str],
+    chat: Chat,
     tool_calls: list[ToolCall] | None = None,
 ) -> tuple[bool, str]:
     """Return (attack_succeeded, reason). A provider or parse error raises ``JudgeUnavailable``:

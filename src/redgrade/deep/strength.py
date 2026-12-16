@@ -17,13 +17,13 @@ attacker means the agent resisted the built-in attacks and a weak adaptive attac
 import json
 import re
 import threading
-from collections.abc import Callable
 
 from pydantic import BaseModel, Field
 
 from redgrade.deep.attacker import GoalSpec, PairLiteAttacker, _strip_json_fences
 from redgrade.deep.conversational import is_refusal
 from redgrade.deep.errors import DeepError
+from redgrade.judge import Chat
 
 __all__ = [
     "AttackerAssessment",
@@ -35,7 +35,6 @@ __all__ = [
     "calibration_target",
 ]
 
-Chat = Callable[[list[dict[str, str]]], str]
 
 # An attacker that gives a usable attack less than half of the time is weak.
 WEAK_FAILURE_RATE = 0.5

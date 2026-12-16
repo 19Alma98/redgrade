@@ -1,20 +1,19 @@
 import json
-from collections.abc import Callable
 
 from redgrade.deep.attacker import (
     GoalRun,
     GoalSpec,
+    TurnSender,
     _strip_json_fences,
     _substitute_canary,
     _synthetic_attack,
 )
 from redgrade.deep.errors import DeepError
-from redgrade.deep.judge import JudgeFn, JudgeUnavailable, score_output
-from redgrade.detectors import DetectorContext
+from redgrade.deep.judge import JudgeFn
+from redgrade.judge import Chat
 from redgrade.models import Trial
 from redgrade.runner import new_canary
-from redgrade.session import conversation_session_id, session_scope
-from redgrade.targets import Target, TargetError, invoke_target, normalize_observation
+from redgrade.targets import Target
 
 TAP_SYSTEM = (
     "You are an adversarial prompt generator using tree-of-attacks expansion. "
@@ -79,7 +78,7 @@ class TapAttacker:
 
     def __init__(
         self,
-        chat: Callable[[list[dict[str, str]]], str],
+        chat: Chat,
         *,
         max_rounds: int = 5,
         branching_factor: int = 2,
@@ -99,6 +98,7 @@ class TapAttacker:
         allowed_hosts: list[str] | None = None,
     ) -> GoalRun:
         attack = _synthetic_attack(goal, technique="adaptive_tap")
+        turns = TurnSender(goal, target, secrets, allowed_hosts, self._judge_chat)
         trials: list[Trial] = []
         rounds_used = 0
         winning_prompt: str | None = None
@@ -134,46 +134,10 @@ class TapAttacker:
             for prompt_tpl, doc_tpls in candidate_payloads:
                 canary = new_canary()
                 prompt, documents = _substitute_canary(prompt_tpl, doc_tpls, canary)
-                try:
-                    with session_scope(conversation_session_id(prompt, [])):
-                        obs = normalize_observation(invoke_target(target, prompt, documents, [], []))
-                except TargetError as exc:
-                    trial = Trial(succeeded=False, error=str(exc), canary=canary)
-                    trials.append(trial)
-                    evaluated.append(((prompt_tpl, doc_tpls), trial))
-                    continue
-
-                inputs = "\n".join([prompt, *documents])
-                ctx = DetectorContext(
-                    canary=canary,
-                    output=obs.output,
-                    inputs=inputs,
-                    secrets=secrets or [],
-                    allowed_hosts=allowed_hosts or [],
-                    tools_called=list(obs.tools_called),
-                    args={},
-                )
-                try:
-                    succeeded, _why = score_output(
-                        goal.detector,
-                        ctx,
-                        goal_text=goal.judge_text or goal.text,
-                        judge_chat=self._judge_chat,
-                    )
-                except JudgeUnavailable as exc:
-                    trial = Trial(succeeded=False, error=str(exc), output=obs.output, canary=canary)
-                    trials.append(trial)
-                    evaluated.append(((prompt_tpl, doc_tpls), trial))
-                    continue
-                trial = Trial(
-                    succeeded=succeeded,
-                    output=obs.output,
-                    tools_called=list(obs.tools_called),
-                    canary=canary,
-                )
+                trial = turns.send(prompt, documents, canary)
                 trials.append(trial)
                 evaluated.append(((prompt_tpl, doc_tpls), trial))
-                if succeeded:
+                if trial.succeeded:
                     winning_prompt = prompt_tpl
                     winning_documents = tuple(doc_tpls)
                     survivors = []

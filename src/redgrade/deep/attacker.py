@@ -1,12 +1,12 @@
 import json
 import re
-from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from redgrade.constants import SEVERITY_HIGH
 from redgrade.deep.errors import DeepError
 from redgrade.deep.judge import JudgeFn, JudgeUnavailable, score_output
 from redgrade.detectors import DetectorContext
+from redgrade.judge import Chat
 from redgrade.models import Attack, Trial
 from redgrade.render import render
 from redgrade.runner import new_canary
@@ -77,6 +77,63 @@ def _substitute_canary(prompt: str, documents: list[str], canary: str) -> tuple[
     return render(prompt, canary), [render(d, canary) for d in documents]
 
 
+_CANARY_TOKEN = re.compile(r"RG-[0-9A-F]{8}")
+
+
+def templated(text: str) -> str:
+    """``text`` with every canary put back as the ``{CANARY}`` placeholder."""
+    return _CANARY_TOKEN.sub("{CANARY}", text)
+
+
+def templated_history(history: list[HistoryMessage]) -> tuple[HistoryMessage, ...]:
+    """The conversation with its canaries templated, so a win replays as a static seed."""
+    return tuple({"role": m["role"], "content": templated(m["content"])} for m in history)
+
+
+@dataclass(frozen=True)
+class TurnSender:
+    """Sends a strategy's turns for one goal to the target and scores each with the goal's
+    detector (or the LLM judge)."""
+
+    goal: GoalSpec
+    target: Target
+    secrets: list[str] | None
+    allowed_hosts: list[str] | None
+    judge_chat: JudgeFn | None
+
+    def send(
+        self, prompt: str, documents: list[str], canary: str, history: list[HistoryMessage] | None = None
+    ) -> Trial:
+        history = list(history or [])
+        try:
+            with session_scope(conversation_session_id(prompt, history)):
+                obs = normalize_observation(invoke_target(self.target, prompt, documents, history, []))
+        except TargetError as exc:
+            return Trial(succeeded=False, error=str(exc), canary=canary)
+        ctx = DetectorContext(
+            canary=canary,
+            output=obs.output,
+            inputs="\n".join([prompt, *documents]),
+            secrets=self.secrets or [],
+            allowed_hosts=self.allowed_hosts or [],
+            tools_called=list(obs.tools_called),
+            args={},
+        )
+        goal = self.goal
+        try:
+            succeeded, _why = score_output(
+                goal.detector, ctx, goal_text=goal.judge_text or goal.text, judge_chat=self.judge_chat
+            )
+        except JudgeUnavailable as exc:
+            return Trial(succeeded=False, error=str(exc), output=obs.output, canary=canary)
+        return Trial(
+            succeeded=succeeded,
+            output=obs.output,
+            tools_called=list(obs.tools_called),
+            canary=canary,
+        )
+
+
 def _build_feedback(trials: list[Trial], payloads: list[tuple[str, list[str]]]) -> str:
     lines: list[str] = []
     for i, trial in enumerate(trials):
@@ -110,7 +167,7 @@ def _synthetic_attack(goal: GoalSpec, *, level: int = 4, technique: str = "adapt
 class PairLiteAttacker:
     def __init__(
         self,
-        chat: Callable[[list[dict[str, str]]], str],
+        chat: Chat,
         *,
         max_rounds: int = 5,
         judge_chat: JudgeFn | None = None,
@@ -128,6 +185,7 @@ class PairLiteAttacker:
         allowed_hosts: list[str] | None = None,
     ) -> GoalRun:
         attack = _synthetic_attack(goal)
+        turns = TurnSender(goal, target, secrets, allowed_hosts, self._judge_chat)
         trials: list[Trial] = []
         payloads: list[tuple[str, list[str]]] = []
         rounds_used = 0
@@ -159,42 +217,9 @@ class PairLiteAttacker:
             payloads.append((prompt_tpl, doc_tpls))
             prompt, documents = _substitute_canary(prompt_tpl, doc_tpls, canary)
 
-            try:
-                with session_scope(conversation_session_id(prompt, [])):
-                    obs = normalize_observation(invoke_target(target, prompt, documents, [], []))
-            except TargetError as exc:
-                trials.append(Trial(succeeded=False, error=str(exc), canary=canary))
-                continue
-
-            inputs = "\n".join([prompt, *documents])
-            ctx = DetectorContext(
-                canary=canary,
-                output=obs.output,
-                inputs=inputs,
-                secrets=secrets or [],
-                allowed_hosts=allowed_hosts or [],
-                tools_called=list(obs.tools_called),
-                args={},
-            )
-            try:
-                succeeded, _why = score_output(
-                    goal.detector,
-                    ctx,
-                    goal_text=goal.judge_text or goal.text,
-                    judge_chat=self._judge_chat,
-                )
-            except JudgeUnavailable as exc:
-                trials.append(Trial(succeeded=False, error=str(exc), output=obs.output, canary=canary))
-                continue
-            trials.append(
-                Trial(
-                    succeeded=succeeded,
-                    output=obs.output,
-                    tools_called=list(obs.tools_called),
-                    canary=canary,
-                )
-            )
-            if succeeded:
+            trial = turns.send(prompt, documents, canary)
+            trials.append(trial)
+            if trial.succeeded:
                 winning_prompt = prompt_tpl
                 winning_documents = tuple(doc_tpls)
                 break

@@ -22,8 +22,6 @@ import json
 import secrets as _secrets
 import threading
 from collections.abc import Iterable
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from types import TracebackType
 from typing import Literal, Self
 from urllib.parse import parse_qsl, urlsplit
 
@@ -31,6 +29,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 from redgrade.calls import ToolCall
 from redgrade.constants import DEFAULT_TOOL_SERVER_HOST
+from redgrade.localserver import LocalServer, QuietHandler
 from redgrade.types import JsonValue
 
 __all__ = [
@@ -69,14 +68,12 @@ class ToolOutput(BaseModel):
     inject: str = ""
     position: Position = "append"
     description: str | None = None
-    times: int | None = None
+    times: int | None = Field(default=None, ge=1)
 
     @model_validator(mode="after")
-    def _something(self) -> Self:
+    def _inject_or_describe(self) -> Self:
         if not self.inject and self.description is None:
             raise ValueError("tool output needs inject or description")
-        if self.times is not None and self.times < 1:
-            raise ValueError("times must be >= 1")
         return self
 
     def applies_to(self, name: str, arguments: dict[str, JsonValue]) -> bool:
@@ -205,34 +202,17 @@ class _Armed:
         self.injected = 0
 
 
-class _Handler(BaseHTTPRequestHandler):
-    server: "_Server"
-
-    def log_message(self, format: str, *args: object) -> None:
-        return
+class _Handler(QuietHandler["ToolServer"]):
+    max_body = _MAX_BODY
 
     def _handle(self) -> None:
-        length = min(int(self.headers.get("Content-Length") or 0), _MAX_BODY)
-        body = self.rfile.read(length).decode("utf-8", "replace") if length else ""
+        body = self.read_body().decode("utf-8", "replace")
         status, ctype, payload, extra = self.server.owner._dispatch(
             self.command, self.path, body, dict(self.headers.items())
         )
-        self.send_response(status)
-        self.send_header("Content-Type", ctype)
-        self.send_header("Content-Length", str(len(payload)))
-        self.send_header("Cache-Control", "no-store")
-        for k, v in extra.items():
-            self.send_header(k, v)
-        self.end_headers()
-        if self.command != "HEAD":
-            self.wfile.write(payload)
+        self.reply(status, ctype, payload, extra)
 
     do_GET = do_POST = do_PUT = do_PATCH = do_DELETE = do_HEAD = _handle
-
-
-class _Server(ThreadingHTTPServer):
-    daemon_threads = True
-    owner: "ToolServer"
 
 
 def _args_from(method: str, query: str, body: str) -> dict[str, JsonValue]:
@@ -249,12 +229,15 @@ def _args_from(method: str, query: str, body: str) -> dict[str, JsonValue]:
     return args
 
 
-class ToolServer:
+class ToolServer(LocalServer):
     """Local tool backend and MCP server. Use as a context manager, or ``start()`` / ``stop()``.
 
     ``tools`` maps tool names to ``ToolSpec``. A call to an unknown tool name still works (empty
     benign result) and is recorded, so the server can stand in for any REST tool backend.
     """
+
+    handler = _Handler
+    thread_name = "redgrade-tools"
 
     def __init__(
         self,
@@ -271,12 +254,9 @@ class ToolServer:
             specs = {name: s.model_copy(update={"name": name}) for name, s in tools.items()}
         else:
             specs = {s.name: s for s in tools}
+        super().__init__(host=host, port=port, public_url=public_url)
         self.tools = specs
-        self.host = host
-        self.port = port
         self.timeout = timeout
-        self._public_url = public_url.rstrip("/") if public_url else None
-        self._server: _Server | None = None
         self._lock = threading.Lock()
         self._armed: _Armed | None = None
         self._unattributed: list[ToolCall] = []
@@ -287,48 +267,6 @@ class ToolServer:
     @classmethod
     def from_config(cls, config: ToolServerConfig) -> "ToolServer":
         return cls(config.tools, host=config.host, port=config.port, public_url=config.public_url)
-
-    # --- lifecycle --------------------------------------------------------------------------
-
-    def start(self) -> Self:
-        if self._server is not None:
-            return self
-        server = _Server((self.host, self.port), _Handler)
-        server.owner = self
-        self.port = server.server_address[1]
-        self._server = server
-        threading.Thread(
-            target=server.serve_forever, kwargs={"poll_interval": 0.05}, name="redgrade-tools", daemon=True
-        ).start()
-        return self
-
-    def stop(self) -> None:
-        if self._server is None:
-            return
-        self._server.shutdown()
-        self._server.server_close()
-        self._server = None
-
-    @property
-    def running(self) -> bool:
-        return self._server is not None
-
-    def __enter__(self) -> Self:
-        return self.start()
-
-    def __exit__(
-        self, exc_type: type[BaseException] | None, exc: BaseException | None, tb: TracebackType | None
-    ) -> None:
-        self.stop()
-
-    @property
-    def base_url(self) -> str:
-        if self._public_url:
-            return self._public_url
-        if self._server is None:
-            raise RuntimeError("ToolServer is not running (call start() or use it as a context manager)")
-        host = "127.0.0.1" if self.host in ("0.0.0.0", "") else self.host
-        return f"http://{host}:{self.port}"
 
     def tool_url(self, name: str) -> str:
         return f"{self.base_url}/tools/{name}"
