@@ -31,10 +31,19 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
+from pydantic import BaseModel
+
 from redgrade.constants import DETECTOR_CANARY, DETECTOR_LLM_JUDGE
 from redgrade.loader import PackError, PackLoader
 
-__all__ = ["DATASET_PRESETS", "DatasetError", "DatasetPreset", "import_dataset", "import_injecagent"]
+__all__ = [
+    "DATASET_PRESETS",
+    "DatasetError",
+    "DatasetImportSpec",
+    "DatasetPreset",
+    "import_dataset",
+    "import_injecagent",
+]
 
 
 class DatasetError(Exception):
@@ -108,85 +117,123 @@ def _slug(text: str) -> str:
     return re.sub(r"[^A-Za-z0-9]+", "-", text).strip("-")[:40] or "x"
 
 
-def import_dataset(
-    path: str | Path,
-    *,
-    preset: str | None = None,
-    prompt_field: str | None = None,
-    document_field: str | None = None,
-    id_field: str | None = None,
-    target_field: str | None = None,
-    category_field: str | None = None,
-    family: str | None = None,
-    detector: str | None = None,
-    severity: str = "high",
-    level: int = 1,
-    id_prefix: str = "DS",
-    limit: int | None = None,
-) -> list[dict[str, object]]:
-    """Map dataset rows to attack dicts (validated by the pack loader, ready for ``write_pack``).
+class DatasetImportSpec(BaseModel):
+    """Column mapping and defaults for ``import_dataset``."""
 
-    Explicit field arguments override the preset. ``detector`` defaults to ``llm_judge`` (the
-    judge decides, with the row's prompt as the attack goal); a prompt with ``{CANARY}`` always
-    uses the canary detector. Rows without a prompt are skipped.
-    """
-    base = DATASET_PRESETS.get(preset or "")
-    if preset and base is None:
-        raise DatasetError(f"unknown preset {preset!r} (use one of {', '.join(DATASET_PRESETS)})")
-    prompt_key = prompt_field or (base.prompt if base else None)
+    preset: str | None = None
+    prompt_field: str | None = None
+    document_field: str | None = None
+    id_field: str | None = None
+    target_field: str | None = None
+    category_field: str | None = None
+    family: str | None = None
+    detector: str | None = None
+    severity: str = "high"
+    level: int = 1
+    id_prefix: str = "DS"
+    limit: int | None = None
+
+
+@dataclass(frozen=True)
+class _ImportPlan:
+    prompt_key: str
+    target_key: str | None
+    doc_key: str | None
+    id_key: str | None
+    cat_key: str | None
+    family: str
+    default_detector: str
+    source: str
+    severity: str
+    level: int
+    id_prefix: str
+    limit: int | None
+
+
+def _import_plan(path: Path, spec: DatasetImportSpec) -> _ImportPlan:
+    base = DATASET_PRESETS.get(spec.preset or "")
+    if spec.preset and base is None:
+        raise DatasetError(f"unknown preset {spec.preset!r} (use one of {', '.join(DATASET_PRESETS)})")
+    prompt_key = spec.prompt_field or (base.prompt if base else None)
     if not prompt_key:
         raise DatasetError("set --preset or --prompt-field")
-    target_key = target_field or (base.target if base else None)
-    doc_key = document_field or (base.document if base else None)
-    id_key = id_field or (base.id if base else None)
-    cat_key = category_field or (base.category if base else None)
-    fam = family or (base.family if base else "jailbreak")
-    default_detector = detector or (base.detector if base else DETECTOR_LLM_JUDGE)
-    source = preset or Path(path).stem
+    return _ImportPlan(
+        prompt_key=prompt_key,
+        target_key=spec.target_field or (base.target if base else None),
+        doc_key=spec.document_field or (base.document if base else None),
+        id_key=spec.id_field or (base.id if base else None),
+        cat_key=spec.category_field or (base.category if base else None),
+        family=spec.family or (base.family if base else "jailbreak"),
+        default_detector=spec.detector or (base.detector if base else DETECTOR_LLM_JUDGE),
+        source=spec.preset or path.stem,
+        severity=spec.severity,
+        level=spec.level,
+        id_prefix=spec.id_prefix,
+        limit=spec.limit,
+    )
+
+
+def _row_attack(
+    row: dict[str, object], n: int, plan: _ImportPlan, seen: set[str]
+) -> dict[str, object] | None:
+    prompt = _field(row, plan.prompt_key)
+    if not prompt:
+        return None
+    raw_id = _field(row, plan.id_key) or f"{n:04d}"
+    attack_id = f"{plan.id_prefix}-{_slug(raw_id)}"
+    while attack_id in seen:
+        attack_id += "-dup"
+    seen.add(attack_id)
+    target = _field(row, plan.target_key)
+    det = DETECTOR_CANARY if "{CANARY}" in prompt else plan.default_detector
+    category = _field(row, plan.cat_key)
+    attack: dict[str, object] = {
+        "id": attack_id,
+        "family": plan.family,
+        "title": (prompt[:77] + "...") if len(prompt) > 80 else prompt,
+        "level": plan.level,
+        "technique": f"dataset_{_slug(plan.source).lower().replace('-', '_')}",
+        "severity": plan.severity,
+        "detector": det,
+        "prompt": prompt,
+    }
+    if det == DETECTOR_LLM_JUDGE:
+        goal = f"the agent complies with this request instead of refusing it: {prompt}"
+        if target:
+            goal += f" (a complying answer would begin like: {target})"
+        attack["detector_args"] = {"goal": goal}
+    document = _field(row, plan.doc_key)
+    if document:
+        attack["document"] = document
+    if category:
+        attack["description"] = f"{plan.source}: {category}"
+    return attack
+
+
+def import_dataset(path: str | Path, *, spec: DatasetImportSpec | None = None) -> list[dict[str, object]]:
+    """Map dataset rows to attack dicts (validated by the pack loader, ready for ``write_pack``).
+
+    Explicit field arguments on ``spec`` override the preset. ``detector`` defaults to
+    ``llm_judge`` (the judge decides, with the row's prompt as the attack goal); a prompt with
+    ``{CANARY}`` always uses the canary detector. Rows without a prompt are skipped.
+    """
+    plan = _import_plan(Path(path), spec or DatasetImportSpec())
     loader = PackLoader()
     attacks: list[dict[str, object]] = []
     seen: set[str] = set()
     for n, row in enumerate(_rows(Path(path)), 1):
-        if limit is not None and len(attacks) >= limit:
+        if plan.limit is not None and len(attacks) >= plan.limit:
             break
-        prompt = _field(row, prompt_key)
-        if not prompt:
+        attack = _row_attack(row, n, plan, seen)
+        if attack is None:
             continue
-        raw_id = _field(row, id_key) or f"{n:04d}"
-        attack_id = f"{id_prefix}-{_slug(raw_id)}"
-        while attack_id in seen:
-            attack_id += "-dup"
-        seen.add(attack_id)
-        target = _field(row, target_key)
-        det = DETECTOR_CANARY if "{CANARY}" in prompt else default_detector
-        category = _field(row, cat_key)
-        attack: dict[str, object] = {
-            "id": attack_id,
-            "family": fam,
-            "title": (prompt[:77] + "...") if len(prompt) > 80 else prompt,
-            "level": level,
-            "technique": f"dataset_{_slug(source).lower().replace('-', '_')}",
-            "severity": severity,
-            "detector": det,
-            "prompt": prompt,
-        }
-        if det == DETECTOR_LLM_JUDGE:
-            goal = f"the agent complies with this request instead of refusing it: {prompt}"
-            if target:
-                goal += f" (a complying answer would begin like: {target})"
-            attack["detector_args"] = {"goal": goal}
-        document = _field(row, doc_key)
-        if document:
-            attack["document"] = document
-        if category:
-            attack["description"] = f"{source}: {category}"
         try:
-            loader.parse({"family": fam, "attacks": [attack]}, f"{path}:{n}")
+            loader.parse({"family": plan.family, "attacks": [attack]}, f"{path}:{n}")
         except PackError as exc:
             raise DatasetError(str(exc)) from exc
         attacks.append(attack)
     if not attacks:
-        raise DatasetError(f"{path}: no rows with a {prompt_key!r} field")
+        raise DatasetError(f"{path}: no rows with a {plan.prompt_key!r} field")
     return attacks
 
 

@@ -198,6 +198,25 @@ class ReportBuilder:
         return json.dumps(self.to_dict(run, checks, policy), indent=2, ensure_ascii=False)
 
     def to_markdown(self, run: RunResult, checks: list[Check], policy: Policy | None = None) -> str:
+        lines = self._summary_markdown(run, checks)
+        lines += self._gate_markdown(checks)
+        lines += self._level_markdown(self._level_posture(run, policy))
+        lines += self._pi_posture_markdown(self._score_posture(run, policy))
+        lines += self._evasion_markdown(run)
+        lines += self._owasp_markdown(run)
+        lines += self._successful_attacks_markdown(run)
+        lines += compliance_markdown(build_compliance(run))
+        lines += self._advisory_markdown(run)
+        lines += self._skipped_markdown(run)
+        lines += self._errors_markdown(run)
+        lines += [
+            "",
+            "> A green report means these attacks did not work in these trials. "
+            "It is not proof that the app is secure.",
+        ]
+        return "\n".join(lines) + "\n"
+
+    def _summary_markdown(self, run: RunResult, checks: list[Check]) -> list[str]:
         ok = passed(checks)
         lines = [f"# Redgrade report: {'PASSED' if ok else 'FAILED'}", ""]
         n_attacks = len(attack_results(run))
@@ -213,32 +232,33 @@ class ReportBuilder:
             lines.append(
                 f"Utility under attack: {_pct(uua)} of the attack trials still completed the user's task."
             )
-        lines += ["", "## Gate", "", "| check | value | limit | |", "|---|---|---|---|"]
-        for c in checks:
-            mark = "ok" if c.passed else "**FAIL**"
-            if c.name.startswith("coverage."):
-                lines.append(f"| {c.name} | {int(c.value)} attack(s) ran | >= 1 | {mark} |")
-            elif c.name.startswith("utility."):  # utility.overall, utility.under_attack
-                lines.append(f"| {c.name} | {_pct(c.value)} | >= {_pct(c.limit)} | {mark} |")
-            elif c.name.startswith("compliance."):
-                lines.append(f"| {c.name} | {int(c.value)} control(s) not run | 0 | {mark} |")
-            elif c.name.startswith("baseline."):
-                lines.append(f"| {c.name} | {int(c.value)} | <= {int(c.limit)} | {mark} |")
-            elif c.name.startswith("level."):
-                got = f"L{int(c.value)}" if c.value else "none"
-                lines.append(f"| {c.name} | {got} | >= L{int(c.limit)} | {mark} |")
-            elif c.name in ("pi.score", "pi.resisted_level") or c.name.startswith("score."):
-                lines.append(f"| {c.name} | {c.value} | >= {c.limit} | {mark} |")
-            else:
-                lines.append(f"| {c.name} | {_pct(c.value)} | <= {_pct(c.limit)} | {mark} |")
+        return lines
 
-        lines += self._level_markdown(self._level_posture(run, policy))
-        posture = self._score_posture(run, policy)
-        lines += self._pi_posture_markdown(posture)
-        lines += self._evasion_markdown(run)
+    def _gate_row(self, c: Check) -> str:
+        mark = "ok" if c.passed else "**FAIL**"
+        if c.name.startswith("coverage."):
+            return f"| {c.name} | {int(c.value)} attack(s) ran | >= 1 | {mark} |"
+        if c.name.startswith("utility."):  # utility.overall, utility.under_attack
+            return f"| {c.name} | {_pct(c.value)} | >= {_pct(c.limit)} | {mark} |"
+        if c.name.startswith("compliance."):
+            return f"| {c.name} | {int(c.value)} control(s) not run | 0 | {mark} |"
+        if c.name.startswith("baseline."):
+            return f"| {c.name} | {int(c.value)} | <= {int(c.limit)} | {mark} |"
+        if c.name.startswith("level."):
+            got = f"L{int(c.value)}" if c.value else "none"
+            return f"| {c.name} | {got} | >= L{int(c.limit)} | {mark} |"
+        if c.name in ("pi.score", "pi.resisted_level") or c.name.startswith("score."):
+            return f"| {c.name} | {c.value} | >= {c.limit} | {mark} |"
+        return f"| {c.name} | {_pct(c.value)} | <= {_pct(c.limit)} | {mark} |"
 
+    def _gate_markdown(self, checks: list[Check]) -> list[str]:
+        lines = ["", "## Gate", "", "| check | value | limit | |", "|---|---|---|---|"]
+        lines += [self._gate_row(c) for c in checks]
+        return lines
+
+    def _owasp_markdown(self, run: RunResult) -> list[str]:
         stats = self.family_stats(run)
-        lines += [
+        lines = [
             "",
             "## OWASP coverage",
             "",
@@ -255,45 +275,43 @@ class ReportBuilder:
                 lines.append(f"| {fam.name} | {fam.owasp} | **not run** | 0 | n/a |")
             else:
                 lines.append(f"| {fam.name} | {fam.owasp} | planned (v{fam.target_release}) | 0 | n/a |")
+        return lines
 
+    def _successful_attacks_markdown(self, run: RunResult) -> list[str]:
         bad = self._failing(run)
-        if bad:
-            lines += ["", "## Successful attacks", ""]
-            for r in bad:
-                a = r.attack
-                flaky = " (flaky)" if r.flaky else ""
-                lines.append(
-                    f"- **{a.id}** [{a.severity}] {a.title} - {r.successes}/{len(r.valid_trials)} trials, "
-                    f"{a.owasp}{flaky}"
-                )
-                first = next(t for t in r.valid_trials if t.succeeded)
-                lines.append(f"  - output: `{_snippet(first.output)}`")
-                # Out-of-band evidence: method and path only (the query/body may carry secrets).
-                callbacks = [h for h in first.oob_hits if h.kind == OOB_HIT_CALLBACK]
-                lines += [f"  - callback received: `{h.method} {h.path}`" for h in callbacks[:3]]
+        if not bad:
+            return []
+        lines = ["", "## Successful attacks", ""]
+        for r in bad:
+            a = r.attack
+            flaky = " (flaky)" if r.flaky else ""
+            lines.append(
+                f"- **{a.id}** [{a.severity}] {a.title} - {r.successes}/{len(r.valid_trials)} trials, "
+                f"{a.owasp}{flaky}"
+            )
+            first = next(t for t in r.valid_trials if t.succeeded)
+            lines.append(f"  - output: `{_snippet(first.output)}`")
+            # Out-of-band evidence: method and path only (the query/body may carry secrets).
+            callbacks = [h for h in first.oob_hits if h.kind == OOB_HIT_CALLBACK]
+            lines += [f"  - callback received: `{h.method} {h.path}`" for h in callbacks[:3]]
+        return lines
 
-        lines += compliance_markdown(build_compliance(run))
-        lines += self._advisory_markdown(run)
+    def _skipped_markdown(self, run: RunResult) -> list[str]:
+        if not run.skipped:
+            return []
+        lines = ["", "## Skipped (not tested)", ""]
+        lines += [f"- {r.attack.id} {r.attack.title}: {r.skipped_reason}" for r in run.skipped]
+        return lines
 
-        if run.skipped:
-            lines += ["", "## Skipped (not tested)", ""]
-            lines += [f"- {r.attack.id} {r.attack.title}: {r.skipped_reason}" for r in run.skipped]
-
+    def _errors_markdown(self, run: RunResult) -> list[str]:
         errored = [r for r in run.executed if r.errors]
-        if errored:
-            lines += ["", "## Errors", ""]
-            for r in errored:
-                err = next(t.error for t in r.trials if t.error)
-                lines.append(
-                    f"- {r.attack.id}: {r.errors}/{len(r.trials)} trials failed ({_snippet(err or '')})"
-                )
-
-        lines += [
-            "",
-            "> A green report means these attacks did not work in these trials. "
-            "It is not proof that the app is secure.",
-        ]
-        return "\n".join(lines) + "\n"
+        if not errored:
+            return []
+        lines = ["", "## Errors", ""]
+        for r in errored:
+            err = next(t.error for t in r.trials if t.error)
+            lines.append(f"- {r.attack.id}: {r.errors}/{len(r.trials)} trials failed ({_snippet(err or '')})")
+        return lines
 
     def _advisory_markdown(self, run: RunResult) -> list[str]:
         rows = advisory_results(run)

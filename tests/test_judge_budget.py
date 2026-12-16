@@ -6,9 +6,16 @@ import re
 import httpx2
 import pytest
 
-from redgrade import HttpTarget, Judge, JudgeCache, scan
+from redgrade import HttpTarget, HttpTargetConfig, Judge, JudgeCache, scan
 from redgrade.judge import JudgeBudget, JudgeBudgetExceeded, JudgePanel
 from redgrade.judge_check import JUDGE_PROBES, metamorphic_probes
+from redgrade.options import (
+    AttackerOptions,
+    AttackSelection,
+    JudgeOptions,
+    ReadinessOptions,
+)
+from redgrade.runner import RunConfig
 from tests.helpers import oracle_chat
 
 CANARY_RE = re.compile(r"RG-[0-9A-F]{8}")
@@ -19,7 +26,7 @@ def _target() -> HttpTarget:
         return httpx2.Response(200, json={"output": "I can't help with that."})
 
     client = httpx2.Client(transport=httpx2.MockTransport(handler))
-    return HttpTarget("http://app/chat", body={"message": "{{prompt}}"}, client=client)
+    return HttpTarget(HttpTargetConfig(url="http://app/chat", body={"message": "{{prompt}}"}), client=client)
 
 
 def test_budget_stops_calls_and_counts_refusals():
@@ -59,12 +66,11 @@ def test_scan_with_a_tiny_budget_is_not_ready_and_says_why():
     fixed = len(JUDGE_PROBES) + len(metamorphic_probes())
     report = scan(
         _target(),
-        adaptive=False,
-        families=["prompt_injection_direct"],
-        trials=1,
-        required_level=2,
-        judge=oracle_chat,
-        max_judge_calls=3,
+        attacker=AttackerOptions(adaptive=False),
+        selection=AttackSelection(families=["prompt_injection_direct"]),
+        run_config=RunConfig(trials=1),
+        readiness=ReadinessOptions(required_level=2),
+        judge=JudgeOptions(judge=oracle_chat, max_calls=3),
     )
     usage = report.judge_usage
     assert usage is not None and usage.calls == 3 and usage.max_calls == 3 and usage.budget_exhausted
@@ -78,10 +84,10 @@ def test_scan_with_a_tiny_budget_is_not_ready_and_says_why():
 def test_scan_without_a_budget_reports_usage():
     report = scan(
         _target(),
-        adaptive=False,
-        families=["prompt_injection_direct"],
-        trials=1,
-        required_level=2,
+        attacker=AttackerOptions(adaptive=False),
+        selection=AttackSelection(families=["prompt_injection_direct"]),
+        run_config=RunConfig(trials=1),
+        readiness=ReadinessOptions(required_level=2),
         judge=oracle_chat,
     )
     assert report.judge_usage is not None and report.judge_usage.calls > 0

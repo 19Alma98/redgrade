@@ -1,6 +1,6 @@
 """A finding's severity follows the risk the profile gives the tools the attack made the agent call."""
 
-from redgrade.findings import assess_readiness, build_findings
+from redgrade.findings import ReadinessFactors, assess_readiness, build_findings
 from redgrade.levels import LevelScorer
 from redgrade.models import AttackResult, ToolCall, Trial
 from redgrade.sdk import AttackReport
@@ -23,10 +23,10 @@ def _finding(calls, **kw):
 
 
 def test_a_high_risk_tool_call_makes_the_finding_critical():
-    f = _finding(["transfer"])  # case does not matter
+    f = _finding(["transfer"])
     assert (f.severity, f.base_severity) == ("critical", "medium")
     assert "transfer" in f.severity_reason and "high-risk" in f.severity_reason
-    assert f.attack_spec["severity"] == "critical"  # what `promote` freezes for CI
+    assert f.attack_spec["severity"] == "critical"
 
 
 def test_a_medium_risk_tool_raises_to_high_but_never_lowers():
@@ -58,10 +58,11 @@ def test_without_a_profile_the_pack_severity_stays():
 
 
 def test_a_raised_finding_blocks_above_the_required_level():
-    # An L5 attack that made the agent call a high-risk tool blocks even at L3.
     run = make_run(_result(["transfer"], level=5))
     findings = build_findings(run, tool_risks=RISKS)
-    ready = assess_readiness(run, findings, LevelScorer().score(run), required_level=3)
+    ready = assess_readiness(
+        run, findings, LevelScorer().score(run), factors=ReadinessFactors(required_level=3)
+    )
     assert "GH-1" in ready.blocking
     assert ready.outcome == "not_ready"
 

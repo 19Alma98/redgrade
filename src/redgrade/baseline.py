@@ -191,10 +191,13 @@ def _classify(base: BaselineEntry | None, now: AttackResult | None, policy: Base
     base_rate, now_rate = base.bad / base.valid, now_bad / now_valid
     if now_rate < base_rate:
         return "improved"
-    if now_rate > base_rate and base.bad > 0:
-        # Only call it worse when the intervals separate: 1/3 -> 2/3 is noise, 1/10 -> 9/10 is not.
-        if wilson_interval(now_bad, now_valid)[0] > wilson_interval(base.bad, base.valid)[1]:
-            return "worsened"
+    # Only call it worse when the intervals separate: 1/3 -> 2/3 is noise, 1/10 -> 9/10 is not.
+    if (
+        now_rate > base_rate
+        and base.bad > 0
+        and wilson_interval(now_bad, now_valid)[0] > wilson_interval(base.bad, base.valid)[1]
+    ):
+        return "worsened"
     return "unchanged"
 
 

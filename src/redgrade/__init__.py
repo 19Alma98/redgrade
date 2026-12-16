@@ -29,6 +29,14 @@ from redgrade.models import (
 )
 from redgrade.normalize import register_embedder
 from redgrade.oob import Fixture, OobServer
+from redgrade.options import (
+    AttackerOptions,
+    AttackSelection,
+    JudgeOptions,
+    PipelineSelection,
+    ReadinessOptions,
+    SurfaceOptions,
+)
 from redgrade.plugins import load_plugins
 from redgrade.policy import Policy, evaluate_policy
 from redgrade.profile import AgentProfile
@@ -37,7 +45,7 @@ from redgrade.robustness import DetectorCase, verify_detectors
 from redgrade.runner import RunConfig, run_attacks
 from redgrade.scan import scan
 from redgrade.sdk import AttackError, AttackReport, attack, check
-from redgrade.targets import ChatTarget, HttpTarget
+from redgrade.targets import ChatTarget, ChatTargetConfig, HttpTarget, HttpTargetConfig
 from redgrade.tool_server import ToolOutput, ToolServer, ToolServerConfig, ToolSpec
 from redgrade.traces import OtelCollector, TraceMissing, TraceQuery, trace_callback
 from redgrade.transport import RetryPolicy, SessionConfig
@@ -55,6 +63,8 @@ __all__ = [
     "AttackError",
     "AttackReport",
     "AttackResult",
+    "AttackSelection",
+    "AttackerOptions",
     "Baseline",
     "DetectorContext",
     "GuardedTarget",
@@ -64,12 +74,18 @@ __all__ = [
     "JudgePanel",
     "BaselinePolicy",
     "ChatTarget",
+    "ChatTargetConfig",
     "Finding",
     "Fixture",
     "HistoryTurn",
     "HttpTarget",
+    "HttpTargetConfig",
     "Identity",
+    "JudgeOptions",
     "OtelCollector",
+    "PipelineSelection",
+    "ReadinessOptions",
+    "SurfaceOptions",
     "TraceMissing",
     "TraceQuery",
     "TrialInfo",

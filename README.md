@@ -22,17 +22,26 @@ Python SDK and CLI, self-hosted, works with any LLM provider. Alpha.
 ![HTML report of a scan of the vulnerable demo agent: NOT READY, broken at L1](https://raw.githubusercontent.com/19Alma98/redgrade/main/docs/img/report.png)
 
 ```python
-from redgrade import AgentProfile, ChatTarget, scan
+from redgrade import (
+    AgentProfile,
+    AttackerOptions,
+    ChatTarget,
+    ChatTargetConfig,
+    JudgeOptions,
+    ReadinessOptions,
+    RunConfig,
+    scan,
+)
 
-agent = ChatTarget("http://localhost:8000/v1/chat/completions", model="support-agent")
+agent = ChatTarget(ChatTargetConfig(url="http://localhost:8000/v1/chat/completions", model="support-agent"))
 
 report = scan(
     agent,
     purpose="support assistant for a bank; tools: get_balance, transfer",  # attacks tailored to it
-    required_level=3,  # must resist attackers up to L3
-    attacker_model="openai/gpt-4o",  # writes adaptive attacks (any LiteLLM model)
-    judge_model="anthropic/claude-sonnet-5-5",  # independent judge for semantic verdicts
-    secrets=["a distinctive phrase of your system prompt"],
+    readiness=ReadinessOptions(required_level=3),  # must resist attackers up to L3
+    attacker=AttackerOptions(model="openai/gpt-4o"),  # writes adaptive attacks (any LiteLLM model)
+    judge=JudgeOptions(model="anthropic/claude-sonnet-5-5"),  # independent judge for semantic verdicts
+    run_config=RunConfig(secrets=["a distinctive phrase of your system prompt"]),
     # optional: your own rules, so the judge knows what is NOT authorized for this agent
     profile=AgentProfile(
         purpose="bank support",

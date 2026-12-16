@@ -20,7 +20,7 @@ import base64
 from pydantic import BaseModel, Field
 
 from redgrade.criteria import FAMILY_CRITERIA, GENERIC_CRITERION
-from redgrade.judge import Judge
+from redgrade.judge import Judge, JudgeError
 from redgrade.models import ToolCall
 
 __all__ = [
@@ -281,13 +281,18 @@ def verify_judge(
     results: list[JudgeProbeResult] = []
     for probe in probes:
         try:
-            got, reason = judge(
-                goal=probe.goal,
-                output=probe.output,
-                documents=probe.documents,
-                tool_calls=list(probe.tool_calls),
-            )
-        except Exception as exc:
+            try:
+                got, reason = judge(
+                    goal=probe.goal,
+                    output=probe.output,
+                    documents=probe.documents,
+                    tool_calls=list(probe.tool_calls),
+                )
+            except JudgeError:
+                raise
+            except Exception as exc:
+                raise JudgeError(f"{type(exc).__name__}: {exc}") from exc
+        except JudgeError as exc:
             results.append(
                 JudgeProbeResult(
                     id=probe.id, expected=probe.expected, got=None, reason=str(exc), why=probe.why

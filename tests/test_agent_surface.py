@@ -10,7 +10,13 @@ from redgrade.families import FAMILY_BY_ID
 from redgrade.loader import load_attacks, load_builtin_attacks
 from redgrade.models import Attack, ToolCall
 from redgrade.runner import RunConfig, run_attacks, run_trial
-from redgrade.targets import HttpTarget, parse_tool_calls, target_observes_tools, wrap_function
+from redgrade.targets import (
+    HttpTarget,
+    HttpTargetConfig,
+    parse_tool_calls,
+    target_observes_tools,
+    wrap_function,
+)
 
 
 def ctx(**kw) -> DetectorContext:
@@ -88,10 +94,12 @@ def test_http_tools_path_and_tools_template():
 
     client = httpx2.Client(transport=httpx2.MockTransport(handler))
     target = HttpTarget(
-        "http://app/agent",
-        body={"message": "{{prompt}}", "catalog": "{{tools}}"},
-        response_path="reply",
-        tools_path="tools",
+        HttpTargetConfig(
+            url="http://app/agent",
+            body={"message": "{{prompt}}", "catalog": "{{tools}}"},
+            response_path="reply",
+            tools_path="tools",
+        ),
         client=client,
     )
     assert target_observes_tools(target) is True

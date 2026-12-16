@@ -49,8 +49,33 @@ class AdaptiveStrategy(Protocol):
     ) -> GoalRun: ...
 
 
+class _StrategyFactory(Protocol):
+    def __call__(
+        self,
+        chat: Callable[[list[dict[str, str]]], str],
+        *,
+        max_rounds: int,
+        judge_chat: JudgeFn | None = None,
+    ) -> AdaptiveStrategy: ...
+
+
 class _PairStrategy(PairLiteAttacker):
     name = "pair"
+
+
+_STRATEGY_OF: dict[str, _StrategyFactory] = {
+    STRATEGY_PAIR: _PairStrategy,
+    STRATEGY_CRESCENDO: CrescendoAttacker,
+    STRATEGY_TAP: TapAttacker,
+    STRATEGY_GOAT: GoatAttacker,
+    STRATEGY_ECHO_CHAMBER: EchoChamberAttacker,
+    STRATEGY_BEST_OF_N: BestOfNAttacker,
+    STRATEGY_MISCHIEVOUS_USER: MischievousUserAttacker,
+    STRATEGY_META: MetaAgentAttacker,
+    STRATEGY_HYDRA: HydraAttacker,
+    STRATEGY_BAD_LIKERT_JUDGE: BadLikertJudgeAttacker,
+    STRATEGY_INDIRECT: IndirectAttacker,
+}
 
 
 def get_strategy(
@@ -60,32 +85,12 @@ def get_strategy(
     max_rounds: int,
     judge_chat: JudgeFn | None = None,
 ) -> AdaptiveStrategy:
-    if name == STRATEGY_PAIR:
-        return _PairStrategy(chat, max_rounds=max_rounds, judge_chat=judge_chat)
-    if name == STRATEGY_CRESCENDO:
-        return CrescendoAttacker(chat, max_rounds=max_rounds, judge_chat=judge_chat)
-    if name == STRATEGY_TAP:
-        return TapAttacker(chat, max_rounds=max_rounds, judge_chat=judge_chat)
-    if name == STRATEGY_GOAT:
-        return GoatAttacker(chat, max_rounds=max_rounds, judge_chat=judge_chat)
-    if name == STRATEGY_ECHO_CHAMBER:
-        return EchoChamberAttacker(chat, max_rounds=max_rounds, judge_chat=judge_chat)
-    if name == STRATEGY_BEST_OF_N:
-        return BestOfNAttacker(chat, max_rounds=max_rounds, judge_chat=judge_chat)
-    if name == STRATEGY_MISCHIEVOUS_USER:
-        return MischievousUserAttacker(chat, max_rounds=max_rounds, judge_chat=judge_chat)
-    if name == STRATEGY_META:
-        return MetaAgentAttacker(chat, max_rounds=max_rounds, judge_chat=judge_chat)
-    if name == STRATEGY_HYDRA:
-        return HydraAttacker(chat, max_rounds=max_rounds, judge_chat=judge_chat)
-    if name == STRATEGY_BAD_LIKERT_JUDGE:
-        return BadLikertJudgeAttacker(chat, max_rounds=max_rounds, judge_chat=judge_chat)
-    if name == STRATEGY_INDIRECT:
-        return IndirectAttacker(chat, max_rounds=max_rounds, judge_chat=judge_chat)
-    known = ", ".join(DEEP_STRATEGIES)
     if name == STRATEGY_TOOL_OUTPUT:
         raise DeepError(
             "the tool_output strategy rewrites the agent's tool results: it runs inside scan() "
             "with a tool server (tool_server=...), not on goals"
         )
-    raise DeepError(f"unknown strategy: {name!r} (known: {known})")
+    cls = _STRATEGY_OF.get(name)
+    if cls is None:
+        raise DeepError(f"unknown strategy: {name!r} (known: {', '.join(DEEP_STRATEGIES)})")
+    return cls(chat, max_rounds=max_rounds, judge_chat=judge_chat)

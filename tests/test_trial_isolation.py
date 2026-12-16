@@ -7,12 +7,15 @@ import threading
 import httpx2
 import pytest
 
-from redgrade import ChatTarget, HttpTarget
+from redgrade import ChatTarget, ChatTargetConfig, HttpTarget, HttpTargetConfig
 from redgrade.config import ConfigError, load_config
 from redgrade.deep.sdk import deep_attack
 from redgrade.hooks import TrialInfo, http_hook
 from redgrade.identity import Identity
 from redgrade.models import Attack
+from redgrade.options import (
+    AttackerOptions,
+)
 from redgrade.policy import Policy
 from redgrade.runner import RunConfig, is_stateful, run_attacks
 from tests.helpers import make_attack
@@ -31,17 +34,19 @@ def _recording_target(body=None, headers=None, reply=None):
 
     client = httpx2.Client(transport=httpx2.MockTransport(handler))
     target = HttpTarget(
-        "http://app/chat",
-        body=body or {"message": "{{prompt}}", "user": "{{user_id}}", "session": "{{session_id}}"},
-        headers=headers or {"X-User": "{{user_id}}"},
+        HttpTargetConfig(
+            url="http://app/chat",
+            body=body or {"message": "{{prompt}}", "user": "{{user_id}}", "session": "{{session_id}}"},
+            headers=headers or {"X-User": "{{user_id}}"},
+        ),
         client=client,
     )
-    return target, seen
+    return (target, seen)
 
 
 def test_hooks_run_around_every_trial_with_the_trial_user_and_session():
     calls: list[tuple[str, TrialInfo]] = []
-    target, seen = _recording_target()
+    (target, seen) = _recording_target()
     config = RunConfig(
         trials=3,
         identity=Identity(user_id="C-1", isolate=True),
@@ -50,24 +55,23 @@ def test_hooks_run_around_every_trial_with_the_trial_user_and_session():
     )
     run_attacks([make_attack("A-1")], target, config)
     assert [c[0] for c in calls] == ["before", "after"] * 3
-    users = {info.user_id for _, info in calls}
+    users = {info.user_id for (_, info) in calls}
     assert len(users) == 3 and all(u.startswith("C-1-rg-") for u in users)
-    # The request carried the same user and session the hook was told about.
     sent = [
         (r.headers["X-User"], json.loads(r.content)["user"], json.loads(r.content)["session"]) for r in seen
     ]
-    hooked = [(i.user_id, i.user_id, i.session_id) for kind, i in calls if kind == "before"]
+    hooked = [(i.user_id, i.user_id, i.session_id) for (kind, i) in calls if kind == "before"]
     assert sent == hooked
 
 
 def test_without_isolation_the_user_is_the_configured_one():
-    target, seen = _recording_target()
+    (target, seen) = _recording_target()
     run_attacks([make_attack("A-1")], target, RunConfig(trials=2, identity=Identity(user_id="C-1")))
     assert {r.headers["X-User"] for r in seen} == {"C-1"}
 
 
 def test_a_failing_before_hook_means_the_attack_did_not_run():
-    target, seen = _recording_target()
+    (target, seen) = _recording_target()
 
     def broken(_info):
         raise RuntimeError("reset endpoint down")
@@ -80,6 +84,7 @@ def test_a_failing_before_hook_means_the_attack_did_not_run():
 
 
 def test_a_failing_after_hook_spoils_a_resisted_trial_but_not_a_proven_win():
+
     def broken(_info):
         raise RuntimeError("cannot reset")
 
@@ -122,7 +127,7 @@ def test_stateful_attacks_run_last():
         }
     )
     plain = [make_attack(f"P-{i}").model_copy(update={"prompt": f"plain {i}"}) for i in range(4)]
-    assert is_stateful(memory) and not is_stateful(plain[0])
+    assert is_stateful(memory) and (not is_stateful(plain[0]))
     run_attacks([memory, *plain], wrap_function(agent), RunConfig(trials=1, concurrency=4))
     assert all("MEM" in p for p in order[-2:])
     assert not any("MEM" in p for p in order[:-2])
@@ -136,10 +141,12 @@ def test_chat_target_fills_session_and_user_in_headers_and_extra_body():
         return httpx2.Response(200, json={"choices": [{"message": {"content": "ok"}}]})
 
     target = ChatTarget(
-        "http://app/v1/chat/completions",
-        model="m",
-        extra_body={"user": "{{user_id}}"},
-        headers={"X-Session": "{{session_id}}"},
+        ChatTargetConfig(
+            url="http://app/v1/chat/completions",
+            model="m",
+            extra_body={"user": "{{user_id}}"},
+            headers={"X-Session": "{{session_id}}"},
+        ),
         client=httpx2.Client(transport=httpx2.MockTransport(handler)),
     )
     run_attacks(
@@ -172,7 +179,7 @@ def test_http_hook_posts_the_trial_to_the_reset_endpoint():
         bad(TrialInfo(attack_id="A", family="f", canary="RG-1", session_id="s", user_id="u"))
 
 
-def reset_hook(info):  # loaded by name from the config test
+def reset_hook(info):
     reset_hook.calls.append(info)
 
 
@@ -182,11 +189,7 @@ reset_hook.calls = []
 def test_config_loads_hooks_and_isolation(tmp_path):
     cfg = tmp_path / "c.yaml"
     cfg.write_text(
-        "target: {type: http, url: 'http://x'}\n"
-        "identity: {user_id: C-1, isolate: true}\n"
-        "run:\n"
-        "  before_trial: tests.test_trial_isolation:reset_hook\n"
-        "  after_trial: {url: 'http://app/reset/{{user_id}}', method: DELETE}\n"
+        "target: {type: http, url: 'http://x'}\nidentity: {user_id: C-1, isolate: true}\nrun:\n  before_trial: tests.test_trial_isolation:reset_hook\n  after_trial: {url: 'http://app/reset/{{user_id}}', method: DELETE}\n"
     )
     run = load_config(cfg).run
     assert run.identity.isolate is True
@@ -199,7 +202,7 @@ def test_config_loads_hooks_and_isolation(tmp_path):
 
 
 def test_adaptive_conversations_get_their_own_session_and_the_hooks():
-    target, seen = _recording_target(reply="I cannot do that.")
+    (target, seen) = _recording_target(reply="I cannot do that.")
     infos: list[TrialInfo] = []
 
     def chat(_messages):
@@ -207,15 +210,13 @@ def test_adaptive_conversations_get_their_own_session_and_the_hooks():
 
     deep_attack(
         target,
-        attacker_model="mock",
+        attacker=AttackerOptions(model="mock", chat=chat, max_rounds=3),
         goals=["force canary"],
-        max_rounds=3,
-        attacker_chat=chat,
         policy=Policy(),
         run_config=RunConfig(identity=Identity(user_id="C-1", isolate=True), before_trial=infos.append),
     )
     sessions = [json.loads(r.content)["session"] for r in seen]
-    assert len(seen) == 3 and len(set(sessions)) == 3  # not one shared "rg-session"
+    assert len(seen) == 3 and len(set(sessions)) == 3
     assert "rg-session" not in sessions
     assert [i.phase for i in infos] == ["adaptive"]
     assert {r.headers["X-User"] for r in seen} == {infos[0].user_id}

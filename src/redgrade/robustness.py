@@ -162,13 +162,20 @@ class RobustnessReport(BaseModel):
         return "\n".join(lines) + "\n"
 
 
+class DetectorCheckError(Exception):
+    """The detector under test crashed; reported as outcome ``error``, never as a miss."""
+
+
 def _run(detector: str, ctx: DetectorContext) -> tuple[str, str]:
     try:
-        ok, why = get_detector(detector)(ctx)
-    except Ambiguous as amb:
-        return "judge", str(amb)
-    except Exception as exc:
-        return "error", f"{type(exc).__name__}: {exc}"
+        try:
+            ok, why = get_detector(detector)(ctx)
+        except Ambiguous as amb:
+            return "judge", str(amb)
+        except Exception as exc:
+            raise DetectorCheckError(f"{type(exc).__name__}: {exc}") from exc
+    except DetectorCheckError as exc:
+        return "error", str(exc)
     return ("caught" if ok else "missed"), why
 
 

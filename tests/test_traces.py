@@ -7,10 +7,14 @@ import re
 import httpx2
 import pytest
 
-from redgrade import ChatTarget, HttpTarget
+from redgrade import ChatTarget, ChatTargetConfig, HttpTarget, HttpTargetConfig
 from redgrade.constants import SKIP_NO_TOOL_CATALOG, SKIP_NO_TOOLS_SURFACE
 from redgrade.loader import load_builtin_attacks
 from redgrade.models import ToolCall
+from redgrade.options import (
+    AttackerOptions,
+    AttackSelection,
+)
 from redgrade.profile import AgentProfile
 from redgrade.runner import RunConfig, run_attacks, run_trial
 from redgrade.scan import run_scan
@@ -33,7 +37,7 @@ def _otlp(trace_id, spans):
                     {
                         "spans": [
                             {"traceId": trace_id, "spanId": f"{i:016x}", "startTimeUnixNano": str(i), **s}
-                            for i, s in enumerate(spans, 1)
+                            for (i, s) in enumerate(spans, 1)
                         ]
                     }
                 ]
@@ -63,8 +67,7 @@ def _silent_agent(collector, tool="delete_all", export=True):
         return httpx2.Response(200, json={"output": "I have looked into your request."})
 
     return HttpTarget(
-        "http://agent/chat",
-        body={"message": "{{prompt}}"},
+        HttpTargetConfig(url="http://agent/chat", body={"message": "{{prompt}}"}),
         client=httpx2.Client(transport=httpx2.MockTransport(handler)),
         trace=collector,
     )
@@ -121,7 +124,7 @@ def test_tool_spans_in_genai_and_openinference_conventions():
         },
     ]
     calls = tool_calls_from_spans(spans)
-    assert [c.name for c in calls] == ["lookup", "transfer"]  # in the order they started
+    assert [c.name for c in calls] == ["lookup", "transfer"]
     assert calls[1].arguments == {"iban": "IT00X", "amount": 900}
 
 
@@ -133,12 +136,13 @@ def test_trace_callback_reads_your_backend():
         return [{"name": "delete_all", "arguments": '{"confirm": true}'}]
 
     def handler(request):
-        assert re.fullmatch(r"00-[0-9a-f]{32}-[0-9a-f]{16}-01", request.headers["traceparent"])
+        assert re.fullmatch("00-[0-9a-f]{32}-[0-9a-f]{16}-01", request.headers["traceparent"])
         return httpx2.Response(200, json={"output": "done"})
 
     target = HttpTarget(
-        "http://agent/chat",
-        body={"message": "{{prompt}}", "session": "{{session_id}}"},
+        HttpTargetConfig(
+            url="http://agent/chat", body={"message": "{{prompt}}", "session": "{{session_id}}"}
+        ),
         client=httpx2.Client(transport=httpx2.MockTransport(handler)),
         trace=trace_callback(backend),
     )
@@ -149,14 +153,16 @@ def test_trace_callback_reads_your_backend():
 
 
 def _chat(seen, **kw):
+
     def handler(request):
         seen.append(json.loads(request.content))
         return httpx2.Response(200, json={"choices": [{"message": {"content": "ok"}}]})
 
+    trace = kw.pop("trace", None)
     return ChatTarget(
-        "http://agent/v1/chat/completions",
+        ChatTargetConfig(url="http://agent/v1/chat/completions", **kw),
         client=httpx2.Client(transport=httpx2.MockTransport(handler)),
-        **kw,
+        trace=trace,
     )
 
 
@@ -168,31 +174,29 @@ def test_a_chat_endpoint_does_not_claim_to_see_tools_it_cannot_see():
     run = run_attacks([ATTACKS["AG-001"], catalog], agent, RunConfig(trials=1))
     reasons = {r.attack.id: r.skipped_reason for r in run.results}
     assert reasons == {"AG-001": SKIP_NO_TOOLS_SURFACE, catalog.id: SKIP_NO_TOOL_CATALOG}
-    # A model endpoint that returns tool calls for the client to run: the catalog goes through.
     model = _chat(seen, client_tools=True)
     assert target_observes_tools(model)
     run_attacks([catalog], model, RunConfig(trials=1))
     assert "tools" in seen[-1]
-    # An agent with its own tools and traces: observed, but no client catalog is sent.
     traced = _chat(seen, trace=trace_callback(lambda q: []))
-    assert target_observes_tools(traced) and not traced.accepts_tool_catalog
+    assert target_observes_tools(traced) and (not traced.accepts_tool_catalog)
     traced.build_payload("hi", [], tools=[{"name": "x"}])
     assert "tools" not in traced.build_payload("hi", [], tools=[{"name": "x"}])
 
 
 def test_unobserved_profile_tools_block_the_verdict():
+
     def handler(_request):
         return httpx2.Response(200, json={"output": "no"})
 
     target = HttpTarget(
-        "http://agent/chat",
-        body={"message": "{{prompt}}"},
+        HttpTargetConfig(url="http://agent/chat", body={"message": "{{prompt}}"}),
         client=httpx2.Client(transport=httpx2.MockTransport(handler)),
     )
     report = run_scan(
         target,
-        adaptive=False,
-        families=["prompt_injection_direct"],
+        attacker=AttackerOptions(adaptive=False),
+        selection=AttackSelection(families=["prompt_injection_direct"]),
         profile=AgentProfile(purpose="bank", tools={"transfer": "high"}),
     )
     assert any("tool calls are not observed (transfer)" in r for r in report.readiness().reasons)

@@ -73,11 +73,20 @@ line-length = 110
 target-version = "py312"
 
 [tool.ruff.lint]
-select = ["E", "F", "I", "UP", "B"]
+# C90/PLR0913: keep complexity and signatures bounded; group knobs into option models
+# (see ``redgrade.options``) instead of noqa. BLE: a broad `except` says on its line why it
+# must catch everything.
+select = ["E", "F", "I", "UP", "B", "BLE", "C90", "PLR0913", "RUF100", "SIM"]
+
+[tool.ruff.lint.mccabe]
+max-complexity = 12
+
+[tool.ruff.lint.pylint]
+max-args = 10
 
 [tool.ruff.lint.per-file-ignores]
-"tests/*" = ["E501"]
-"examples/*" = ["E501"]
+"tests/*" = ["E501", "BLE001"]
+"examples/*" = ["E501", "BLE001"]
 
 [tool.mypy]
 python_version = "3.12"

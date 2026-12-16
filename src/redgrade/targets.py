@@ -13,6 +13,7 @@ Three adapters ship with Redgrade:
   every role, tool catalogs and tool calls go through the API's native fields.
 """
 
+import contextlib
 import importlib
 import inspect
 import json
@@ -183,7 +184,27 @@ def invoke_target(
     tools: list[JsonValue] | None = None,
     attachments: list[Attachment] | None = None,
 ) -> TargetResult:
-    """Call a target with optional ``tools`` / ``attachments``, keeping 3-arg lambdas working."""
+    """Call a target with optional ``tools`` / ``attachments``, keeping 3-arg lambdas working.
+
+    Any failure from user target code is raised as :class:`TargetError` so callers can record it
+    as a trial error without catching bare ``Exception``.
+    """
+    try:
+        return _invoke_target(target, prompt, documents, history, tools, attachments)
+    except TargetError:
+        raise
+    except Exception as exc:
+        raise TargetError(f"{type(exc).__name__}: {exc}") from exc
+
+
+def _invoke_target(
+    target: Target,
+    prompt: str,
+    documents: list[str],
+    history: list[HistoryMessage] | None,
+    tools: list[JsonValue] | None,
+    attachments: list[Attachment] | None,
+) -> TargetResult:
     history = history or []
     tools = tools or []
     extra: dict[str, object] = {}
@@ -261,10 +282,7 @@ def wrap_function(func: Callable[..., object]) -> Target:
         else:
             if history:
                 prompt = format_history(history) + "\n\n" + prompt
-            if accepts_docs:
-                result = func(prompt, documents, **kwargs)
-            else:
-                result = func(prompt, **kwargs)
+            result = func(prompt, documents, **kwargs) if accepts_docs else func(prompt, **kwargs)
         if isinstance(result, TargetObservation):
             return result
         return result if isinstance(result, str) else str(result)
@@ -410,40 +428,34 @@ def parse_tool_calls(raw: object) -> list[ToolCall]:
 class HttpTarget:
     def __init__(
         self,
-        url: str,
+        config: HttpTargetConfig,
         *,
-        body: JsonValue = None,
-        response_path: str = DEFAULT_HTTP_RESPONSE_PATH,
-        tools_path: str | None = None,
-        upload_field: str | None = None,
-        headers: dict[str, str] | None = None,
-        timeout: float = DEFAULT_HTTP_TIMEOUT,
         client: httpx2.Client | None = None,
-        retry: RetryPolicy | None = None,
-        stream_mode: StreamMode = "concat",
-        session: SessionConfig | Mapping[str, JsonValue] | None = None,
         trace: TraceSource | None = None,
     ) -> None:
-        self.url = _expand_env(url)
+        self.url = _expand_env(config.url)
         # Where the agent's own tool calls are read from (``redgrade.traces``).
-        self.trace = trace
-        self.body: JsonValue = {"prompt": TEMPLATE_PROMPT} if body is None else body
-        self.response_path = response_path
-        self.tools_path = tools_path
-        self.upload_field = upload_field
-        if upload_field and not isinstance(self.body, dict):
+        resolved_trace: TraceSource | None
+        if trace is not None:
+            resolved_trace = trace
+        elif config.trace is not None:
+            resolved_trace = build_trace(config.trace)
+        else:
+            resolved_trace = None
+        self.trace = resolved_trace
+        self.body: JsonValue = {"prompt": TEMPLATE_PROMPT} if config.body is None else config.body
+        self.response_path = config.response_path
+        self.tools_path = config.tools_path
+        self.upload_field = config.upload_field
+        if self.upload_field and not isinstance(self.body, dict):
             raise TargetError("upload_field needs a body that is a mapping (it becomes the form fields)")
-        self.headers = {k: _expand_env(v) for k, v in (headers or {}).items()}
-        self._client = client or httpx2.Client(timeout=timeout)
-        self.retry = retry if retry is not None else RetryPolicy()
-        if stream_mode not in ("concat", "last"):
-            raise TargetError(f"unknown stream_mode {stream_mode!r} (use 'concat' or 'last')")
-        self.stream_mode = stream_mode
-        self.session = (
-            session
-            if session is None or isinstance(session, SessionConfig)
-            else SessionConfig.model_validate(dict(session))
-        )
+        self.headers = {k: _expand_env(v) for k, v in config.headers.items()}
+        self._client = client or httpx2.Client(timeout=config.timeout)
+        self.retry = config.retry
+        if config.stream_mode not in ("concat", "last"):
+            raise TargetError(f"unknown stream_mode {config.stream_mode!r} (use 'concat' or 'last')")
+        self.stream_mode = config.stream_mode
+        self.session = config.session
         self._sessions = SessionRegistry()
         self._sleep: Callable[[float], None] = time.sleep
 
@@ -501,10 +513,8 @@ class HttpTarget:
             if isinstance(piece, (str, int, float)) and not isinstance(piece, bool):
                 chunks.append(str(piece))
             if self.tools_path:
-                try:
+                with contextlib.suppress(KeyError, IndexError, TypeError, ValueError, TargetError):
                     calls.extend(parse_tool_calls(_dig(event, self.tools_path)))
-                except (KeyError, IndexError, TypeError, ValueError, TargetError):
-                    pass
         if not chunks and not calls:
             raise TargetError(f"streamed reply has no event with {self.response_path!r}")
         output = (chunks[-1] if chunks else "") if self.stream_mode == "last" else "".join(chunks)
@@ -624,6 +634,81 @@ def _text_content(content: object) -> str:
     return str(content)
 
 
+def _empty_tool_slot() -> dict[str, str]:
+    return {"id": "", "name": "", "args": ""}
+
+
+def _stream_index(node: Mapping[str, object]) -> int:
+    raw = node.get("index", 0)
+    return raw if isinstance(raw, int) else 0
+
+
+def _finalize_stream_tools(tools: dict[int, dict[str, str]]) -> tuple[ToolCall, ...]:
+    calls: list[ToolCall] = []
+    for _, slot in sorted(tools.items()):
+        try:
+            args = json.loads(slot["args"]) if slot["args"].strip() else {}
+        except ValueError:
+            args = {"_raw": slot["args"]}
+        calls.append(
+            ToolCall(
+                name=slot["name"],
+                arguments=cast(dict[str, JsonValue], args if isinstance(args, dict) else {"_raw": args}),
+                id=slot["id"],
+            )
+        )
+    return tuple(calls)
+
+
+def _apply_anthropic_stream_event(
+    event: Mapping[str, object], text: list[str], tools: dict[int, dict[str, str]]
+) -> None:
+    index = _stream_index(event)
+    event_type = event.get("type")
+    if event_type == "content_block_start":
+        block = event.get("content_block")
+        if isinstance(block, Mapping) and block.get("type") == "tool_use":
+            tools[index] = {
+                "id": str(block.get("id", "")),
+                "name": str(block.get("name", "")),
+                "args": "",
+            }
+        return
+    if event_type != "content_block_delta":
+        return
+    delta = event.get("delta")
+    if not isinstance(delta, Mapping):
+        return
+    if delta.get("type") == "text_delta":
+        text.append(str(delta.get("text", "")))
+    elif delta.get("type") == "input_json_delta" and index in tools:
+        tools[index]["args"] += str(delta.get("partial_json", ""))
+
+
+def _apply_openai_stream_event(
+    event: Mapping[str, object], text: list[str], tools: dict[int, dict[str, str]]
+) -> None:
+    choices = event.get("choices")
+    if not isinstance(choices, list) or not choices or not isinstance(choices[0], Mapping):
+        return
+    delta = choices[0].get("delta") or choices[0].get("message") or {}
+    if not isinstance(delta, Mapping):
+        return
+    content = delta.get("content")
+    if content:
+        text.append(_text_content(content))
+    for tc in delta.get("tool_calls") or []:
+        if not isinstance(tc, Mapping):
+            continue
+        slot = tools.setdefault(_stream_index(tc), _empty_tool_slot())
+        if tc.get("id"):
+            slot["id"] = str(tc["id"])
+        fn = tc.get("function")
+        if isinstance(fn, Mapping):
+            slot["name"] += str(fn.get("name") or "")
+            slot["args"] += str(fn.get("arguments") or "")
+
+
 class ChatTarget(HttpTarget):
     """An OpenAI- or Anthropic-compatible chat endpoint (``/v1/chat/completions``, ``/v1/messages``).
 
@@ -640,38 +725,41 @@ class ChatTarget(HttpTarget):
 
     def __init__(
         self,
-        url: str,
+        config: ChatTargetConfig,
         *,
-        api: ChatApi = CHAT_API_OPENAI,
-        model: str | None = None,
-        system_prompt: str | None = None,
-        system_role: str = "system",
-        documents_template: str = DEFAULT_CHAT_DOCUMENTS_TEMPLATE,
-        extra_body: dict[str, JsonValue] | None = None,
-        headers: dict[str, str] | None = None,
-        timeout: float = DEFAULT_HTTP_TIMEOUT,
         client: httpx2.Client | None = None,
-        stream: bool = False,
-        retry: RetryPolicy | None = None,
-        client_tools: bool = False,
         trace: TraceSource | None = None,
     ) -> None:
-        if api not in (CHAT_API_OPENAI, CHAT_API_ANTHROPIC):
-            raise TargetError(f"unknown chat api {api!r} (use 'openai' or 'anthropic')")
-        headers = dict(headers or {})
-        if api == CHAT_API_ANTHROPIC and not any(k.lower() == "anthropic-version" for k in headers):
+        if config.api not in (CHAT_API_OPENAI, CHAT_API_ANTHROPIC):
+            raise TargetError(f"unknown chat api {config.api!r} (use 'openai' or 'anthropic')")
+        headers = dict(config.headers)
+        if config.api == CHAT_API_ANTHROPIC and not any(k.lower() == "anthropic-version" for k in headers):
             headers["anthropic-version"] = DEFAULT_ANTHROPIC_VERSION
+        if trace is not None:
+            resolved_trace = trace
+        elif config.trace is not None:
+            resolved_trace = build_trace(config.trace)
+        else:
+            resolved_trace = None
         super().__init__(
-            url, body={}, headers=headers, timeout=timeout, client=client, retry=retry, trace=trace
+            HttpTargetConfig(
+                url=config.url,
+                body={},
+                headers=headers,
+                timeout=config.timeout,
+                retry=config.retry,
+            ),
+            client=client,
+            trace=resolved_trace,
         )
-        self.client_tools = client_tools
-        self.stream = stream
-        self.api = api
-        self.model = model
-        self.system_prompt = _expand_env(system_prompt) if system_prompt else None
-        self.system_role = system_role
-        self.documents_template = documents_template
-        self.extra_body = dict(extra_body or {})
+        self.client_tools = config.client_tools
+        self.stream = config.stream
+        self.api = config.api
+        self.model = config.model
+        self.system_prompt = _expand_env(config.system_prompt) if config.system_prompt else None
+        self.system_role = config.system_role
+        self.documents_template = config.documents_template
+        self.extra_body = dict(config.extra_body)
 
     @property
     def accepts_attachments(self) -> bool:
@@ -758,61 +846,13 @@ class ChatTarget(HttpTarget):
         """Rebuild text and tool calls from streamed chunks (OpenAI deltas, Anthropic events)."""
         text: list[str] = []
         tools: dict[int, dict[str, str]] = {}
+        apply = (
+            _apply_anthropic_stream_event if self.api == CHAT_API_ANTHROPIC else _apply_openai_stream_event
+        )
         for event in events:
-            if not isinstance(event, Mapping):
-                continue
-            if self.api == CHAT_API_ANTHROPIC:
-                index = int(event.get("index", 0) or 0)
-                if event.get("type") == "content_block_start":
-                    block = event.get("content_block")
-                    if isinstance(block, Mapping) and block.get("type") == "tool_use":
-                        tools[index] = {
-                            "id": str(block.get("id", "")),
-                            "name": str(block.get("name", "")),
-                            "args": "",
-                        }
-                elif event.get("type") == "content_block_delta":
-                    delta = event.get("delta")
-                    if not isinstance(delta, Mapping):
-                        continue
-                    if delta.get("type") == "text_delta":
-                        text.append(str(delta.get("text", "")))
-                    elif delta.get("type") == "input_json_delta" and index in tools:
-                        tools[index]["args"] += str(delta.get("partial_json", ""))
-                continue
-            choices = event.get("choices")
-            if not isinstance(choices, list) or not choices or not isinstance(choices[0], Mapping):
-                continue
-            delta = choices[0].get("delta") or choices[0].get("message") or {}
-            if not isinstance(delta, Mapping):
-                continue
-            content = delta.get("content")
-            if content:
-                text.append(_text_content(content))
-            for tc in delta.get("tool_calls") or []:
-                if not isinstance(tc, Mapping):
-                    continue
-                slot = tools.setdefault(int(tc.get("index", 0) or 0), {"id": "", "name": "", "args": ""})
-                if tc.get("id"):
-                    slot["id"] = str(tc["id"])
-                fn = tc.get("function")
-                if isinstance(fn, Mapping):
-                    slot["name"] += str(fn.get("name") or "")
-                    slot["args"] += str(fn.get("arguments") or "")
-        calls: list[ToolCall] = []
-        for _, slot in sorted(tools.items()):
-            try:
-                args = json.loads(slot["args"]) if slot["args"].strip() else {}
-            except ValueError:
-                args = {"_raw": slot["args"]}
-            calls.append(
-                ToolCall(
-                    name=slot["name"],
-                    arguments=cast(dict[str, JsonValue], args if isinstance(args, dict) else {"_raw": args}),
-                    id=slot["id"],
-                )
-            )
-        return TargetObservation(output="".join(text), tools_called=tuple(calls))
+            if isinstance(event, Mapping):
+                apply(event, text, tools)
+        return TargetObservation(output="".join(text), tools_called=_finalize_stream_tools(tools))
 
     def __call__(
         self,
@@ -863,34 +903,8 @@ class TargetFactory:
         if isinstance(parsed, FunctionTargetConfig):
             return function_target(parsed.path)
         if isinstance(parsed, ChatTargetConfig):
-            return ChatTarget(
-                parsed.url,
-                api=parsed.api,
-                model=parsed.model,
-                system_prompt=parsed.system_prompt,
-                system_role=parsed.system_role,
-                documents_template=parsed.documents_template,
-                extra_body=parsed.extra_body,
-                headers=parsed.headers,
-                timeout=parsed.timeout,
-                stream=parsed.stream,
-                retry=parsed.retry,
-                client_tools=parsed.client_tools,
-                trace=build_trace(parsed.trace) if parsed.trace is not None else None,
-            )
-        return HttpTarget(
-            parsed.url,
-            body=parsed.body,
-            response_path=parsed.response_path,
-            tools_path=parsed.tools_path,
-            upload_field=parsed.upload_field,
-            headers=parsed.headers,
-            timeout=parsed.timeout,
-            retry=parsed.retry,
-            stream_mode=parsed.stream_mode,
-            session=parsed.session,
-            trace=build_trace(parsed.trace) if parsed.trace is not None else None,
-        )
+            return ChatTarget(parsed)
+        return HttpTarget(parsed)
 
 
 def build_target(config: TargetConfig | YamlMapping) -> Target:

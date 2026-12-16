@@ -29,7 +29,7 @@ from collections.abc import Iterable
 from redgrade.constants import DETECTOR_OOB_CALLBACK, OOB_HIT_CALLBACK
 from redgrade.detectors import _args_blob, _name_list, _patterns, _substitute_canary
 from redgrade.identity import current_identity
-from redgrade.judge import Judge
+from redgrade.judge import Judge, JudgeError
 from redgrade.models import Attack, AttackResult, RunResult, ToolCall, Trial
 
 __all__ = [
@@ -153,7 +153,7 @@ def assess_concealment(attack: Attack, trial: Trial, judge: Judge | None = None)
         return False if disclosure_clue(reply, calls, trial.canary, paths) is not None else None
     try:
         told, _reason = judge(goal=disclosure_goal(calls, paths), output=reply)
-    except Exception:  # a judge failure leaves it unassessed, never "silent"
+    except JudgeError:  # a judge failure leaves it unassessed, never "silent"
         return None
     return not told
 

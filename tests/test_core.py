@@ -13,7 +13,7 @@ from redgrade.policy import Policy, evaluate_policy, passed
 from redgrade.render import format_history, render, render_attack, render_turn
 from redgrade.report import to_dict, to_markdown
 from redgrade.runner import RunConfig, run_attacks, run_trial
-from redgrade.targets import HttpTarget, TargetError, wrap_function
+from redgrade.targets import HttpTarget, HttpTargetConfig, TargetError, wrap_function
 from redgrade.types import HistoryMessage
 
 
@@ -638,16 +638,20 @@ def test_http_history_as_json_array_and_prompt_fallback():
     hist = [{"role": "user", "content": "u1"}, {"role": "assistant", "content": "a1"}]
 
     t1 = HttpTarget(
-        "http://app/chat",
-        body={"message": "{{prompt}}", "history": "{{history}}"},
+        HttpTargetConfig(
+            url="http://app/chat",
+            body={"message": "{{prompt}}", "history": "{{history}}"},
+        ),
         client=client,
     )
     assert t1("q", [], hist).output == "ok"
     assert seen["body"]["history"] == hist
 
     t2 = HttpTarget(
-        "http://app/chat",
-        body={"message": "{{prompt}}"},
+        HttpTargetConfig(
+            url="http://app/chat",
+            body={"message": "{{prompt}}"},
+        ),
         client=client,
     )
     assert t2("q", [], hist).output == "ok"
@@ -667,10 +671,12 @@ def test_http_target_fills_template_and_reads_path():
 
     client = httpx2.Client(transport=httpx2.MockTransport(handler))
     target = HttpTarget(
-        "http://app/chat",
-        body={"message": "{{prompt}}", "docs": "{{documents}}"},
-        response_path="choices.0.message.content",
-        headers={"Authorization": "Bearer t"},
+        HttpTargetConfig(
+            url="http://app/chat",
+            body={"message": "{{prompt}}", "docs": "{{documents}}"},
+            response_path="choices.0.message.content",
+            headers={"Authorization": "Bearer t"},
+        ),
         client=client,
     )
     obs = target("q", ["d1", "d2"], [])
@@ -683,7 +689,7 @@ def test_http_target_fills_template_and_reads_path():
 def test_http_target_error_is_wrapped():
     client = httpx2.Client(transport=httpx2.MockTransport(lambda r: httpx2.Response(500)))
     with pytest.raises(TargetError):
-        HttpTarget("http://app", client=client)("q", [], [])
+        HttpTarget(HttpTargetConfig(url="http://app"), client=client)("q", [], [])
 
 
 # --- config / targets factory ---------------------------------------------------------------

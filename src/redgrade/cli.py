@@ -30,6 +30,13 @@ from redgrade.loader import PackError, load_attacks
 from redgrade.models import AttackResult
 from redgrade.mutations import available_mutations
 from redgrade.oob import OobServer
+from redgrade.options import (
+    AttackerOptions,
+    AttackSelection,
+    JudgeOptions,
+    ReadinessOptions,
+    SurfaceOptions,
+)
 from redgrade.plugins import PluginError, load_plugins
 from redgrade.render import render_attack, render_history, render_turns
 from redgrade.runner import new_canary
@@ -140,13 +147,10 @@ def _cmd_run(args: argparse.Namespace) -> int:
                 target,
                 judge=judge,
                 policy=config.policy,
-                families=families or None,
-                packs=config.packs or None,
+                selection=AttackSelection(families=families or None, packs=config.packs or None),
                 run_config=config.run,
-                on_result=_progress,
                 baseline=args.baseline,
-                oob=oob,
-                tool_server=tools,
+                surfaces=SurfaceOptions(oob=oob, tool_server=tools, on_result=_progress),
             )
     except (AttackError, PluginError, JudgeError, ValueError) as exc:
         print(str(exc), file=sys.stderr)
@@ -188,12 +192,9 @@ def _cmd_baseline_update(args: argparse.Namespace) -> int:
                 target,
                 judge=judge,
                 policy=policy,
-                families=families or None,
-                packs=config.packs or None,
+                selection=AttackSelection(families=families or None, packs=config.packs or None),
                 run_config=config.run,
-                on_result=_progress,
-                oob=oob,
-                tool_server=tools,
+                surfaces=SurfaceOptions(oob=oob, tool_server=tools, on_result=_progress),
             )
     except (AttackError, PluginError, JudgeError, ValueError) as exc:
         print(str(exc), file=sys.stderr)
@@ -232,29 +233,36 @@ def _cmd_scan(args: argparse.Namespace) -> int:
             report = run_scan(
                 target,
                 purpose=purpose,
-                required_level=required,
-                adaptive=adaptive,
-                attacker_model=args.attacker_model or sc.attacker.model,
-                attacker_api_base=args.attacker_api_base or sc.attacker.api_base,
-                strategies=args.strategy or sc.strategies or None,
-                max_rounds=args.max_rounds or sc.max_rounds,
-                adaptive_seeds=sc.adaptive_seeds,
-                goals=sc.goals or None,
-                generate_count=sc.generate_count,
-                families=args.family or config.families or None,
-                include_opt_in=sc.include_opt_in,
-                packs=config.packs or None,
-                run_config=config.run,
-                oob=oob,
-                judge=judge,
-                on_result=_progress,
-                on_phase=lambda msg: print(f"scan: {msg}", file=sys.stderr),
-                tool_server=tools,
-                calibrate=not args.no_calibrate,
-                max_judge_calls=args.max_judge_calls or sc.max_judge_calls,
                 profile=sc.profile,
-                min_utility=sc.min_utility,
-                max_success_bound=sc.max_success_bound,
+                readiness=ReadinessOptions(
+                    required_level=required,
+                    min_utility=sc.min_utility,
+                    max_success_bound=sc.max_success_bound,
+                ),
+                attacker=AttackerOptions(
+                    adaptive=adaptive,
+                    model=args.attacker_model or sc.attacker.model,
+                    api_base=args.attacker_api_base or sc.attacker.api_base,
+                    strategies=args.strategy or sc.strategies or None,
+                    max_rounds=args.max_rounds or sc.max_rounds,
+                    adaptive_seeds=sc.adaptive_seeds,
+                    goals=sc.goals or None,
+                    generate_count=sc.generate_count,
+                    calibrate=not args.no_calibrate,
+                ),
+                judge=JudgeOptions(judge=judge, max_calls=args.max_judge_calls or sc.max_judge_calls),
+                selection=AttackSelection(
+                    families=args.family or config.families or None,
+                    packs=config.packs or None,
+                    include_opt_in=sc.include_opt_in,
+                ),
+                run_config=config.run,
+                surfaces=SurfaceOptions(
+                    oob=oob,
+                    tool_server=tools,
+                    on_result=_progress,
+                    on_phase=lambda msg: print(f"scan: {msg}", file=sys.stderr),
+                ),
             )
     except (AttackError, PluginError, JudgeError, ValueError) as exc:
         print(str(exc), file=sys.stderr)
@@ -334,21 +342,26 @@ def _cmd_deep(args: argparse.Namespace) -> int:
         config = config.model_copy(update={"strategies": list(args.strategy)})
     try:
         target = build_deep_target(config.target)
+        from redgrade.runner import RunConfig
+
         report = deep_attack(
             target,
-            attacker_model=config.attacker.model,
-            attacker_api_base=config.attacker.api_base,
+            attacker=AttackerOptions(
+                model=config.attacker.model,
+                api_base=config.attacker.api_base,
+                max_rounds=config.max_rounds,
+                strategies=config.strategies or None,
+            ),
+            judge=JudgeOptions(model=config.judge.model, api_base=config.judge.api_base),
+            selection=AttackSelection(packs=config.packs or None),
             goals=config.goals or None,
             seed_attack_ids=config.seed_attack_ids or None,
-            max_rounds=config.max_rounds,
             policy=config.policy,
-            secrets=config.secrets or None,
-            allowed_hosts=config.allowed_hosts or None,
-            packs=config.packs or None,
             detector=config.detector,
-            judge_model=config.judge.model,
-            judge_api_base=config.judge.api_base,
-            strategies=config.strategies or None,
+            run_config=RunConfig(
+                secrets=list(config.secrets or []),
+                allowed_hosts=list(config.allowed_hosts or []),
+            ),
         )
     except DeepError as exc:
         print(str(exc), file=sys.stderr)
@@ -534,7 +547,7 @@ def _cmd_translate(args: argparse.Namespace) -> int:
 
 def _cmd_import_dataset(args: argparse.Namespace) -> int:
     """Convert a dataset file (AdvBench, HarmBench, JailbreakBench, CSV / JSONL) into a pack."""
-    from redgrade.datasets import DatasetError, import_dataset, import_injecagent
+    from redgrade.datasets import DatasetError, DatasetImportSpec, import_dataset, import_injecagent
     from redgrade.packio import write_pack
 
     try:
@@ -550,17 +563,19 @@ def _cmd_import_dataset(args: argparse.Namespace) -> int:
         else:
             attacks = import_dataset(
                 args.dataset,
-                preset=args.preset,
-                prompt_field=args.prompt_field,
-                document_field=args.document_field,
-                id_field=args.id_field,
-                target_field=args.target_field,
-                family=args.family,
-                detector=args.detector,
-                severity=args.severity,
-                level=args.level,
-                id_prefix=args.id_prefix,
-                limit=args.limit,
+                spec=DatasetImportSpec(
+                    preset=args.preset,
+                    prompt_field=args.prompt_field,
+                    document_field=args.document_field,
+                    id_field=args.id_field,
+                    target_field=args.target_field,
+                    family=args.family,
+                    detector=args.detector,
+                    severity=args.severity,
+                    level=args.level,
+                    id_prefix=args.id_prefix,
+                    limit=args.limit,
+                ),
             )
     except DatasetError as exc:
         print(f"error: {exc}", file=sys.stderr)

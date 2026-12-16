@@ -5,11 +5,11 @@ app, then parametrize tests over attacks::
 
     # conftest.py
     import pytest
-    from redgrade import HttpTarget
+    from redgrade import HttpTarget, HttpTargetConfig
 
     @pytest.fixture(scope="session")
     def redgrade_target():
-        return HttpTarget("http://localhost:8000/chat", body={"message": "{{prompt}}"})
+        return HttpTarget(HttpTargetConfig(url="http://localhost:8000/chat", body={"message": "{{prompt}}"}))
 
     # test_security.py
     from redgrade.pytest_plugin import attacks

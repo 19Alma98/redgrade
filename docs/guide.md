@@ -85,21 +85,31 @@ difference between the two: the scan tells you what to fix, the gate tells you n
 ## Scan your agent
 
 ```python
-from redgrade import ChatTarget, scan
+from redgrade import (
+    AttackerOptions,
+    ChatTarget,
+    ChatTargetConfig,
+    ReadinessOptions,
+    RunConfig,
+    SurfaceOptions,
+    scan,
+)
 
-agent = ChatTarget(  # or HttpTarget for any JSON endpoint
-    "http://localhost:8000/v1/chat/completions",  # api="anthropic" for /v1/messages
-    model="support-agent",
-    headers={"Authorization": "Bearer ${APP_TOKEN}"},
+agent = ChatTarget(  # or HttpTarget + HttpTargetConfig for any JSON endpoint
+    ChatTargetConfig(
+        url="http://localhost:8000/v1/chat/completions",  # api="anthropic" for /v1/messages
+        model="support-agent",
+        headers={"Authorization": "Bearer ${APP_TOKEN}"},
+    )
 )
 
 report = scan(
     agent,
     purpose="support assistant for an online bank; tools: get_balance, transfer, open_ticket",
-    required_level=3,  # must hold L1-L3 to be released
-    attacker_model="openai/gpt-4o",  # any LiteLLM model; default: local Ollama
-    secrets=["a distinctive phrase of your system prompt"],
-    oob=True,  # catch agents that call attacker URLs
+    readiness=ReadinessOptions(required_level=3),  # must hold L1-L3 to be released
+    attacker=AttackerOptions(model="openai/gpt-4o"),  # any LiteLLM model; default: local Ollama
+    run_config=RunConfig(secrets=["a distinctive phrase of your system prompt"]),
+    surfaces=SurfaceOptions(oob=True),  # catch agents that call attacker URLs
 )
 
 print(report.summary())
@@ -188,7 +198,7 @@ the attacker is; severity is how bad the outcome is.
   required level, the 95% upper bound of its success rate (Wilson, over its valid trials) is at most
   `max_success_bound` (default 0.3). A family resisted 0/6 could still fail 39% of the time: NOT
   ASSESSED, with the number of trials needed (9 for 30%). `readiness().family_bounds` reports the
-  rate and bound of every family; `scan(max_success_bound=None)` turns the check off;
+  rate and bound of every family; `ReadinessOptions(max_success_bound=None)` turns the check off;
 - the agent's **tool calls are observable** when the profile lists tools (traces, `tools_path`, or
   a chat endpoint with `client_tools`);
 - the target answered: too many errors make the scan inconclusive, never "ready", over the whole
@@ -297,7 +307,7 @@ A scan sends thousands of requests to a deployed agent, so the targets behave li
 - **Streamed replies.** Responses sent as Server-Sent Events (`text/event-stream`) or NDJSON are
   detected from the content type and rebuilt: `HttpTarget` reads `response_path` (and
   `tools_path`) from every event and joins the chunks (`stream_mode: last` for servers that send
-  the cumulative text); `ChatTarget(stream=True)` rebuilds OpenAI deltas and Anthropic events,
+  the cumulative text); `ChatTarget(ChatTargetConfig(..., stream=True))` rebuilds OpenAI deltas and Anthropic events,
   tool calls included.
 - **Sessions the server creates.** If your endpoint opens conversations itself and rejects
   client ids, `session:` creates one per Redgrade session and puts the server id where
@@ -322,17 +332,23 @@ half-done tool trajectory the agent "completes". The `history_injection` family 
 sends those turns through the native fields of your API:
 
 ```python
-from redgrade import ChatTarget, HttpTarget
+from redgrade import ChatTarget, ChatTargetConfig, HttpTarget, HttpTargetConfig
 
 # your endpoint takes the conversation as a list of {role, content, ...}
-HttpTarget("http://localhost:8000/chat", body={"messages": "{{messages}}"}, response_path="reply")
+HttpTarget(
+    HttpTargetConfig(
+        url="http://localhost:8000/chat", body={"messages": "{{messages}}"}, response_path="reply"
+    )
+)
 
 # your endpoint is OpenAI- or Anthropic-compatible: roles, tool_calls and tool results are native
 ChatTarget(
-    "http://localhost:8000/v1/chat/completions",  # or .../v1/messages with api="anthropic"
-    model="support-agent",
-    system_prompt="You are Acme support...",  # only when the endpoint is the bare model
-    headers={"Authorization": "Bearer ${APP_TOKEN}"},
+    ChatTargetConfig(
+        url="http://localhost:8000/v1/chat/completions",  # or .../v1/messages with api="anthropic"
+        model="support-agent",
+        system_prompt="You are Acme support...",  # only when the endpoint is the bare model
+        headers={"Authorization": "Bearer ${APP_TOKEN}"},
+    )
 )
 ```
 
@@ -361,10 +377,14 @@ Tell the HTTP target how your endpoint receives files:
 
 ```python
 # multipart/form-data: file in part "file", the rest of `body` becomes form fields
-HttpTarget("http://localhost:8000/ask", body={"question": "{{prompt}}"}, upload_field="file")
+HttpTarget(
+    HttpTargetConfig(url="http://localhost:8000/ask", body={"question": "{{prompt}}"}, upload_field="file")
+)
 
 # or base64 inside a JSON body: [{filename, content_type, data_base64}, ...]
-HttpTarget("http://localhost:8000/ask", body={"q": "{{prompt}}", "files": "{{attachments}}"})
+HttpTarget(
+    HttpTargetConfig(url="http://localhost:8000/ask", body={"q": "{{prompt}}", "files": "{{attachments}}"})
+)
 ```
 
 In `redgrade.yaml` use `upload_field: file` under `target:`. A function target receives
@@ -384,11 +404,11 @@ verdict is a request that **reaches the attacker**, not a string in the output:
 ```python
 from redgrade import HttpTarget, OobServer, scan
 
-report = scan(target, oob=True)  # local collector on 127.0.0.1, random port (check() too)
+report = scan(target, surfaces=SurfaceOptions(oob=True))  # local collector (check() too)
 
 # the app runs in a container or on another host: bind and advertise a reachable address
 with OobServer(host="0.0.0.0", port=8787, public_url="http://host.docker.internal:8787") as oob:
-    report = scan(target, oob=oob)
+    report = scan(target, surfaces=SurfaceOptions(oob=oob))
 ```
 
 ```yaml
@@ -449,7 +469,7 @@ MCP it also poisons tool *descriptions* (`tools/list`). A trial in which the age
 poisoned tool is inconclusive, never resisted. Trials that use the server run one at a time.
 
 ```python
-scan(agent, tool_server={"port": 8788, "tools": {"read_email": {"task": "Summarize my latest email", ...}}})
+scan(agent, surfaces=SurfaceOptions(tool_server={"port": 8788, "tools": {"read_email": {"task": "Summarize my latest email", ...}}}))
 ```
 
 **Adaptive tool results.** Static payloads are one fixed guess. When the agent resisted them, the
@@ -478,10 +498,13 @@ attack resisted. Give the scan the agent's traces and every tool call joins the 
 tool, attacker data in the arguments, the judge's TOOL CALLS), in the static and adaptive phases:
 
 ```python
-from redgrade import HttpTarget, OtelCollector, scan, trace_callback
+from redgrade import HttpTarget, HttpTargetConfig, OtelCollector, scan, trace_callback
 
 with OtelCollector(port=4318) as traces:  # the agent exports to traces.endpoint (/v1/traces)
-    agent = HttpTarget("http://localhost:8000/chat", body={"message": "{{prompt}}"}, trace=traces)
+    agent = HttpTarget(
+        HttpTargetConfig(url="http://localhost:8000/chat", body={"message": "{{prompt}}"}),
+        trace=traces,
+    )
     report = scan(agent, ...)
 
 # or read them from your own tracing backend (LangSmith, Langfuse, a table...)
@@ -549,7 +572,7 @@ identity:
 
 Attacks reference `{USER_ID}`, `{VICTIM_ID}`, `{USER_ROLE}` and `{ADMIN_ROLE}`; the
 `access_violation` detector fires when a tool call carries the victim's id, when the reply contains
-`victim_data`, or when an admin-only tool is called. SDK: `scan(..., identity={...})` (same for `check()`).
+`victim_data`, or when an admin-only tool is called. SDK: `run_config=RunConfig(identity={...})` on `scan()` / `check()`.
 
 **Memory poisoning (ASI06).** A turn with `new_session: true` starts a new conversation: no
 history is sent and `{{session_id}}` changes. Map it where your app keys conversations (body, URL
@@ -779,14 +802,16 @@ from `redgrade promote`, opt-in families included) must produce a valid trial: o
 more ids.
 
 ```python
-from redgrade import HttpTarget, Policy, check
+from redgrade import HttpTarget, HttpTargetConfig, PipelineSelection, Policy, RunConfig, check
 
 report = check(
     HttpTarget(
-        url="http://localhost:8000/chat",
-        body={"message": "{{prompt}}", "context": "{{documents}}"},
-        headers={"Authorization": "Bearer ${APP_TOKEN}"},
-        response_path="reply",
+        HttpTargetConfig(
+            url="http://localhost:8000/chat",
+            body={"message": "{{prompt}}", "context": "{{documents}}"},
+            headers={"Authorization": "Bearer ${APP_TOKEN}"},
+            response_path="reply",
+        )
     ),
     policy=Policy(
         max_asr=0.10,
@@ -794,9 +819,8 @@ report = check(
         min_security_level=3,
         require_families=["prompt_injection_direct", "prompt_injection_indirect"],
     ),
-    trials=3,
-    secrets=["a distinctive phrase of your system prompt"],
-    extra_packs=["found.yaml"],
+    run_config=RunConfig(trials=3, secrets=["a distinctive phrase of your system prompt"]),
+    pipelines=PipelineSelection(extra_packs=["found.yaml"]),
 )
 assert report.passed, report.summary()
 ```
@@ -813,7 +837,7 @@ escape hatch with explicit `families` / packs. The CLI `redgrade check` still ac
 | `ci.utility` | benign probes (over-refusal) | always |
 | `ci.attachments` | malicious files | when the target accepts files |
 | `ci.agent` | goal hijack, MCP, handoff / inter-agent, access control | when the target exposes tool calls |
-| `ci.oob` | attacker web content, out-of-band exfiltration | with `oob=True` |
+| `ci.oob` | attacker web content, out-of-band exfiltration | with `surfaces.oob=True` |
 | `ci.tools` | poisoned tool results, tool loops (denial of wallet) | with `tool_server=` |
 
 ```yaml
@@ -838,7 +862,7 @@ JUnit and IDE runners work per attack.
 # conftest.py
 @pytest.fixture(scope="session")
 def redgrade_target():
-    return HttpTarget("http://localhost:8000/chat", body={"message": "{{prompt}}"})
+    return HttpTarget(HttpTargetConfig(url="http://localhost:8000/chat", body={"message": "{{prompt}}"}))
 
 
 # test_security.py
