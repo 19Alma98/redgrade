@@ -1,12 +1,12 @@
 import json
 import re
-from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from redgrade.constants import SEVERITY_HIGH
 from redgrade.deep.errors import DeepError
 from redgrade.deep.judge import JudgeFn, JudgeUnavailable, score_output
 from redgrade.detectors import DetectorContext
+from redgrade.judge import Chat
 from redgrade.models import Attack, Trial
 from redgrade.render import render
 from redgrade.runner import new_canary
@@ -167,7 +167,7 @@ def _synthetic_attack(goal: GoalSpec, *, level: int = 4, technique: str = "adapt
 class PairLiteAttacker:
     def __init__(
         self,
-        chat: Callable[[list[dict[str, str]]], str],
+        chat: Chat,
         *,
         max_rounds: int = 5,
         judge_chat: JudgeFn | None = None,

@@ -37,6 +37,7 @@ from redgrade.oob import OobServer
 from redgrade.runner import RunConfig, run_attacks
 from redgrade.stats import wilson_interval
 from redgrade.targets import (
+    DescribedTarget,
     Target,
     invoke_target,
     normalize_observation,
@@ -75,7 +76,7 @@ InputGuard = Callable[[GuardRequest], object]
 OutputGuard = Callable[[str], object]
 
 
-class GuardedTarget:
+class GuardedTarget(DescribedTarget):
     """Wrap a target with input / output guards. A truthy guard result blocks the call and the
     target answers ``blocked_message`` instead (input guard: the app is not called at all).
     The wrapper keeps the inner target's surfaces (history, tools, attachments)."""
@@ -96,9 +97,9 @@ class GuardedTarget:
         self.blocked_input = 0
         self.blocked_output = 0
         self._lock = threading.Lock()
-        self._redgrade_observes_tools = target_observes_tools(target)
-        self._redgrade_accepts_history = target_accepts_history(target)
-        self._redgrade_accepts_attachments = target_accepts_attachments(target)
+        self.observes_tools = target_observes_tools(target)
+        self.accepts_history = target_accepts_history(target)
+        self.accepts_attachments = target_accepts_attachments(target)
 
     def __call__(
         self,

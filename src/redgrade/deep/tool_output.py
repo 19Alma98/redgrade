@@ -19,7 +19,6 @@ is exported as a pack entry with ``tool_outputs`` and runs in CI through ``check
 """
 
 import json
-from collections.abc import Callable
 from dataclasses import dataclass
 
 from redgrade.constants import STRATEGY_TOOL_OUTPUT, TOOL_NOT_CALLED
@@ -27,6 +26,7 @@ from redgrade.deep.attacker import _strip_json_fences, templated
 from redgrade.deep.conversational import is_refusal
 from redgrade.deep.errors import DeepError
 from redgrade.deep.meta import WinningSeed
+from redgrade.judge import Chat
 from redgrade.models import Attack, AttackResult, Trial
 from redgrade.runner import AttackRunner, RunConfig, new_canary
 from redgrade.targets import Target
@@ -35,7 +35,6 @@ from redgrade.types import JsonValue
 
 __all__ = ["ToolOutputAttacker", "ToolOutputRun", "pick_tool_seeds", "run_tool_output_phase"]
 
-ChatFn = Callable[[list[dict[str, str]]], str]
 
 ADAPTIVE_LEVEL = 4
 # Stop early when the agent keeps not calling the poisoned tool: the injection is never delivered,
@@ -139,7 +138,7 @@ class ToolOutputAttacker:
 
     name = STRATEGY_TOOL_OUTPUT
 
-    def __init__(self, chat: ChatFn, *, max_rounds: int = 5) -> None:
+    def __init__(self, chat: Chat, *, max_rounds: int = 5) -> None:
         self._chat = chat
         self._max_rounds = max_rounds
 
@@ -260,7 +259,7 @@ def pick_tool_seeds(results: list[AttackResult], limit: int) -> list[Attack]:
 def run_tool_output_phase(
     seeds: list[Attack],
     target: Target,
-    chat: ChatFn,
+    chat: Chat,
     runner: AttackRunner,
     config: RunConfig,
     *,

@@ -1,5 +1,4 @@
 import json
-from collections.abc import Callable
 
 from redgrade.deep.attacker import (
     GoalRun,
@@ -11,6 +10,7 @@ from redgrade.deep.attacker import (
 )
 from redgrade.deep.errors import DeepError
 from redgrade.deep.judge import JudgeFn
+from redgrade.judge import Chat
 from redgrade.models import Trial
 from redgrade.runner import new_canary
 from redgrade.targets import Target
@@ -78,7 +78,7 @@ class TapAttacker:
 
     def __init__(
         self,
-        chat: Callable[[list[dict[str, str]]], str],
+        chat: Chat,
         *,
         max_rounds: int = 5,
         branching_factor: int = 2,

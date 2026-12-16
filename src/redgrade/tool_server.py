@@ -68,14 +68,12 @@ class ToolOutput(BaseModel):
     inject: str = ""
     position: Position = "append"
     description: str | None = None
-    times: int | None = None
+    times: int | None = Field(default=None, ge=1)
 
     @model_validator(mode="after")
-    def _something(self) -> Self:
+    def _inject_or_describe(self) -> Self:
         if not self.inject and self.description is None:
             raise ValueError("tool output needs inject or description")
-        if self.times is not None and self.times < 1:
-            raise ValueError("times must be >= 1")
         return self
 
     def applies_to(self, name: str, arguments: dict[str, JsonValue]) -> bool:

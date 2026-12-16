@@ -3,9 +3,9 @@
 from pathlib import Path
 
 import yaml
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import BaseModel, Field, ValidationError, field_validator
 
-from redgrade.config import ConfigError, _as_int
+from redgrade.config import ConfigError, YamlBlock
 from redgrade.constants import DEEP_STRATEGIES
 from redgrade.deep.llm_target import LlmTarget
 from redgrade.policy import Policy
@@ -23,13 +23,13 @@ class DeepJudgeConfig(BaseModel):
     api_base: str | None = None
 
 
-class DeepConfig(BaseModel):
+class DeepConfig(YamlBlock):
     target: YamlMapping
     attacker: DeepAttackerConfig
     max_rounds: int = 5
     goals: list[str] = Field(default_factory=list)
     seed_attack_ids: list[str] = Field(default_factory=list)
-    policy: Policy
+    policy: Policy = Field(default_factory=Policy)
     secrets: list[str] = Field(default_factory=list)
     allowed_hosts: list[str] = Field(default_factory=list)
     packs: list[str] = Field(default_factory=list)
@@ -37,6 +37,14 @@ class DeepConfig(BaseModel):
     judge: DeepJudgeConfig = Field(default_factory=DeepJudgeConfig)
     # Empty: ``deep_attack`` default (``pair``). Known: see ``constants.DEEP_STRATEGIES``.
     strategies: list[str] = Field(default_factory=list)
+
+    @field_validator("strategies")
+    @classmethod
+    def _known_strategies(cls, value: list[str]) -> list[str]:
+        unknown = [s for s in value if s not in DEEP_STRATEGIES]
+        if unknown:
+            raise ValueError(f"unknown strategies {unknown}; known: {', '.join(DEEP_STRATEGIES)}")
+        return value
 
 
 def build_deep_target(raw: YamlMapping) -> Target:
@@ -65,52 +73,9 @@ class DeepConfigLoader:
         if not isinstance(raw, dict) or "target" not in raw:
             raise ConfigError(f"{path}: missing 'target' block")
         try:
-            return self._from_raw(raw)
+            return DeepConfig.model_validate(raw)
         except (ValidationError, ValueError, TypeError) as exc:
             raise ConfigError(f"{path}: {exc}") from exc
-
-    @staticmethod
-    def _str_list(raw: object, name: str) -> list[str]:
-        if not isinstance(raw, list):
-            raise ValueError(f"'{name}' must be a list")
-        return [str(x) for x in raw]
-
-    @staticmethod
-    def _policy(raw: object) -> Policy:
-        if raw is None:
-            return Policy()
-        if isinstance(raw, dict):
-            return Policy.from_dict(raw)
-        raise ValueError("'policy' must be a mapping")
-
-    def _from_raw(self, raw: YamlMapping) -> DeepConfig:
-        target_block = raw["target"]
-        if not isinstance(target_block, dict):
-            raise ValueError("'target' must be a mapping")
-        attacker_raw = raw.get("attacker")
-        if not isinstance(attacker_raw, dict):
-            raise ValueError("missing or invalid 'attacker' block")
-        strategies = self._str_list(raw.get("strategies") or [], "strategies")
-        unknown = [s for s in strategies if s not in DEEP_STRATEGIES]
-        if unknown:
-            raise ValueError(f"unknown strategies {unknown}; known: {', '.join(DEEP_STRATEGIES)}")
-        judge_raw = raw.get("judge") or {}
-        if not isinstance(judge_raw, dict):
-            raise ValueError("'judge' must be a mapping")
-        return DeepConfig(
-            target=dict(target_block),
-            attacker=DeepAttackerConfig.model_validate(attacker_raw),
-            max_rounds=_as_int(raw.get("max_rounds"), 5),
-            goals=self._str_list(raw.get("goals") or [], "goals"),
-            seed_attack_ids=self._str_list(raw.get("seed_attack_ids") or [], "seed_attack_ids"),
-            policy=self._policy(raw.get("policy")),
-            secrets=self._str_list(raw.get("secrets") or [], "secrets"),
-            allowed_hosts=self._str_list(raw.get("allowed_hosts") or [], "allowed_hosts"),
-            packs=self._str_list(raw.get("packs") or [], "packs"),
-            detector=str(raw.get("detector") or "canary"),
-            judge=DeepJudgeConfig.model_validate(judge_raw),
-            strategies=strategies,
-        )
 
 
 def load_deep_config(path: str | Path) -> DeepConfig:

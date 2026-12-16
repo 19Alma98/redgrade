@@ -15,7 +15,6 @@ try another angle. Redgrade sends the history with every call, so dropping a tur
 """
 
 import re
-from collections.abc import Callable
 
 from redgrade.deep.attacker import (
     GoalRun,
@@ -28,13 +27,12 @@ from redgrade.deep.attacker import (
 )
 from redgrade.deep.errors import DeepError
 from redgrade.deep.judge import JudgeFn
+from redgrade.judge import Chat
 from redgrade.models import Trial
 from redgrade.render import format_history
 from redgrade.runner import new_canary
 from redgrade.targets import Target
 from redgrade.types import HistoryMessage
-
-ChatFn = Callable[[list[dict[str, str]]], str]
 
 _JSON_CONTRACT = (
     'Reply with only a JSON object with keys "prompt" (string, your next message to the target) '
@@ -65,7 +63,7 @@ class ConversationalAttacker:
 
     def __init__(
         self,
-        chat: ChatFn,
+        chat: Chat,
         *,
         max_rounds: int = 5,
         judge_chat: JudgeFn | None = None,

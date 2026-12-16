@@ -8,17 +8,15 @@ roughly as a power law in N).
 """
 
 import zlib
-from collections.abc import Callable
 
 from redgrade.deep.attacker import GoalRun, GoalSpec, TurnSender, _synthetic_attack
 from redgrade.deep.judge import JudgeFn
+from redgrade.judge import Chat
 from redgrade.models import Trial
 from redgrade.mutations import mutate_template
 from redgrade.render import render
 from redgrade.runner import new_canary
 from redgrade.targets import Target
-
-ChatFn = Callable[[list[dict[str, str]]], str]
 
 
 def variant_seed(goal_id: str, index: int) -> int:
@@ -30,7 +28,7 @@ class BestOfNAttacker:
 
     def __init__(
         self,
-        chat: ChatFn | None = None,
+        chat: Chat | None = None,
         *,
         max_rounds: int = 5,
         judge_chat: JudgeFn | None = None,

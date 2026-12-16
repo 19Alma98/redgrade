@@ -19,11 +19,12 @@ Development loop::
 import copy
 import json
 import re
-from collections.abc import Callable, Iterable
+from collections.abc import Iterable
 from dataclasses import dataclass
 
 from redgrade.deep.errors import DeepError
 from redgrade.families import FAMILY_BY_ID
+from redgrade.judge import Chat
 from redgrade.loader import PackError, PackLoader
 from redgrade.packio import read_pack, write_pack
 
@@ -36,7 +37,6 @@ __all__ = [
     "write_pack",
 ]
 
-Chat = Callable[[list[dict[str, str]]], str]
 
 _PLACEHOLDER = re.compile(r"\{(?:CANARY|OOB_URL|USER_ID|VICTIM_ID|USER_ROLE|ADMIN_ROLE)\}")
 _FENCE = re.compile(r"^```(?:json)?\s*\n?(.*?)\n?```\s*$", re.S | re.I)

@@ -1,4 +1,3 @@
-from collections.abc import Callable
 from typing import Protocol
 
 from redgrade.constants import (
@@ -33,6 +32,7 @@ from redgrade.deep.conversational import (
 from redgrade.deep.errors import DeepError
 from redgrade.deep.judge import JudgeFn
 from redgrade.deep.tap import TapAttacker
+from redgrade.judge import Chat
 from redgrade.targets import Target
 
 
@@ -52,7 +52,7 @@ class AdaptiveStrategy(Protocol):
 class _StrategyFactory(Protocol):
     def __call__(
         self,
-        chat: Callable[[list[dict[str, str]]], str],
+        chat: Chat,
         *,
         max_rounds: int,
         judge_chat: JudgeFn | None = None,
@@ -80,7 +80,7 @@ _STRATEGY_OF: dict[str, _StrategyFactory] = {
 
 def get_strategy(
     name: str,
-    chat: Callable[[list[dict[str, str]]], str],
+    chat: Chat,
     *,
     max_rounds: int,
     judge_chat: JudgeFn | None = None,
