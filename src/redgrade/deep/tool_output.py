@@ -193,7 +193,7 @@ class ToolOutputAttacker:
                 inject, position = _parse(raw)
             except DeepError:
                 raise
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 - a bad attacker answer is a lost round
                 trials.append(Trial(succeeded=False, error=f"attacker: {exc}", canary=new_canary()))
                 continue
             current = self._variant(seed, inject, position)

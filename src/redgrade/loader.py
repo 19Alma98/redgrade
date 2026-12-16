@@ -33,7 +33,7 @@ class PackError(Exception):
 class PackLoader:
     """Parse and validate attack pack YAML into ``Attack`` models."""
 
-    def _pack_attack_fields(self, raw: dict[str, object], origin: str, attack_id: str) -> dict[str, object]:
+    def _pack_attack_fields(self, raw: dict[str, object], origin: str, attack_id: str) -> dict[str, object]:  # noqa: C901
         extra: dict[str, object] = {}
         if "level" in raw:
             extra["level"] = raw["level"]
@@ -196,7 +196,7 @@ class PackLoader:
             seen.add(attack.id)
         return attacks
 
-    def parse(self, data: object, origin: str) -> list[Attack]:
+    def parse(self, data: object, origin: str) -> list[Attack]:  # noqa: C901
         if not isinstance(data, dict) or "attacks" not in data:
             raise PackError(f"{origin}: expected a mapping with an 'attacks' list")
         family = data.get("family")

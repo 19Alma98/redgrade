@@ -154,7 +154,7 @@ def _run_goal_scoped(
     return gr
 
 
-def deep_attack(
+def deep_attack(  # noqa: PLR0913
     target: Target,
     *,
     attacker_model: str,
@@ -267,7 +267,7 @@ def deep_attack(
     return _build_report(run, checks, policy, deep_meta=deep_meta)
 
 
-def check_deep(
+def check_deep(  # noqa: PLR0913
     target: HttpTarget,
     *,
     attacker_model: str | None = None,

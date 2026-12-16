@@ -431,7 +431,7 @@ def _bad(result: AttackResult) -> int:
     return result.successes
 
 
-def build_compliance(run: RunResult, frameworks: list[str] | None = None) -> ComplianceReport:
+def build_compliance(run: RunResult, frameworks: list[str] | None = None) -> ComplianceReport:  # noqa: C901
     """Per-control status for each framework (all of them by default)."""
     selected = frameworks or list(FRAMEWORKS)
     unknown = [f for f in selected if f not in FRAMEWORKS]

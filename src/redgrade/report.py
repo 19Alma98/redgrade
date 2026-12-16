@@ -197,7 +197,7 @@ class ReportBuilder:
     def to_json(self, run: RunResult, checks: list[Check], policy: Policy | None = None) -> str:
         return json.dumps(self.to_dict(run, checks, policy), indent=2, ensure_ascii=False)
 
-    def to_markdown(self, run: RunResult, checks: list[Check], policy: Policy | None = None) -> str:
+    def to_markdown(self, run: RunResult, checks: list[Check], policy: Policy | None = None) -> str:  # noqa: C901
         ok = passed(checks)
         lines = [f"# Redgrade report: {'PASSED' if ok else 'FAILED'}", ""]
         n_attacks = len(attack_results(run))

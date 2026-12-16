@@ -195,7 +195,7 @@ def _merge_tool_runs(
     )
 
 
-def run_scan(
+def run_scan(  # noqa: C901, PLR0913
     target: Target,
     *,
     purpose: str | None = None,
@@ -522,7 +522,7 @@ def run_scan(
     return report.model_copy(update={"passed": ready and (passed(checks) if user_policy else True)})
 
 
-def scan(
+def scan(  # noqa: PLR0913
     target: HttpTarget,
     *,
     purpose: str | None = None,

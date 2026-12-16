@@ -181,7 +181,7 @@ def _texts(item: dict[str, object]) -> list[str]:
     return out
 
 
-def _attack_dict(
+def _attack_dict(  # noqa: C901
     family: str, recipe: FamilyRecipe, item: dict[str, object], attack_id: str
 ) -> dict[str, object] | None:
     level = item.get("level")
@@ -319,7 +319,7 @@ def _restore(text: str, found: list[str]) -> str | None:
     return text
 
 
-def translate_attacks(
+def translate_attacks(  # noqa: C901
     attacks: list[dict[str, object]],
     languages: Iterable[str],
     *,

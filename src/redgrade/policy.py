@@ -213,7 +213,7 @@ def _rate(successes: int, total: int) -> float:
 class PolicyEvaluator:
     """Turn a ``RunResult`` into gate checks."""
 
-    def evaluate(
+    def evaluate(  # noqa: C901
         self, run: RunResult, policy: Policy, comparison: BaselineComparison | None = None
     ) -> list[Check]:
         checks: list[Check] = []

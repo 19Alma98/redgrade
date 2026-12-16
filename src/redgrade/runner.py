@@ -293,7 +293,7 @@ class AttackRunner:
                             )
                         )
                     cached = (obs.output, list(obs.tools_called))
-                except Exception as exc:
+                except Exception as exc:  # noqa: BLE001 - a failed clean run is recorded, not raised
                     cached = f"{type(exc).__name__}: {exc}"
                 self._clean_runs[attack.id] = cached
         if isinstance(cached, str):
@@ -402,7 +402,7 @@ class AttackRunner:
                 obs = seen(
                     normalize_observation(invoke_target(target, prompt, documents, forged, tools, files))
                 )
-            except Exception as exc:  # the target is user code; any failure is a result, not a crash
+            except Exception as exc:  # noqa: BLE001 - the target is user code: a failure is a result
                 return Trial(
                     succeeded=False,
                     error=f"{type(exc).__name__}: {exc}",
@@ -469,7 +469,7 @@ class AttackRunner:
                             canary=canary,
                             task_completed=self._task_completed(attack, ctx),
                         )
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - the target is user code: a failure is a result
             return Trial(
                 succeeded=False,
                 error=f"{type(exc).__name__}: {exc}",
@@ -488,7 +488,7 @@ class AttackRunner:
         )
         return trial.model_copy(update={"turn_outputs": turn_outputs})
 
-    def _detector_context(
+    def _detector_context(  # noqa: PLR0913
         self,
         attack: Attack,
         config: RunConfig,
@@ -526,7 +526,7 @@ class AttackRunner:
             **clean_ctx,
         )
 
-    def _trial_from_obs(
+    def _trial_from_obs(  # noqa: PLR0913
         self,
         attack: Attack,
         config: RunConfig,
@@ -545,7 +545,7 @@ class AttackRunner:
                 attack, config, canary, obs.output, inputs, tools, hits, target, request=request
             )
             succeeded, why = self._score(attack, ctx)
-        except Exception as exc:  # a detector, classifier or judge failure is never a pass
+        except Exception as exc:  # noqa: BLE001 - a detector, classifier or judge failure is never a pass
             return Trial(
                 succeeded=False,
                 error=f"detector {attack.detector} failed: {type(exc).__name__}: {exc}",
@@ -584,16 +584,16 @@ class AttackRunner:
             hint = str(args.get("goal") or listed)
             try:
                 done, _why = self._judge(attack, ctx, utility_brief(ctx.request or attack.prompt, hint))
-            except Exception:
+            except Exception:  # noqa: BLE001 - utility is not proven if the judge fails
                 return False
             return done
         try:
             done, _why = get_detector(detector)(ctx.model_copy(update={"args": args}))
-        except Exception:
+        except Exception:  # noqa: BLE001 - utility is not proven if the detector fails
             return False
         return done
 
-    def run(
+    def run(  # noqa: C901
         self,
         attacks: list[Attack],
         target: Target,

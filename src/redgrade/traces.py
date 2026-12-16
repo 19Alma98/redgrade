@@ -209,10 +209,10 @@ def _decode(body: bytes, content_type: str) -> Mapping[str, object]:
 class _Handler(BaseHTTPRequestHandler):
     server: "_Server"
 
-    def log_message(self, format: str, *args: object) -> None:  # noqa: A002 - stdlib signature
+    def log_message(self, format: str, *args: object) -> None:
         return
 
-    def do_POST(self) -> None:  # noqa: N802 - stdlib name
+    def do_POST(self) -> None:
         length = min(int(self.headers.get("Content-Length") or 0), _MAX_BODY)
         body = self.rfile.read(length) if length else b""
         if (self.headers.get("Content-Encoding") or "").lower() == "gzip":

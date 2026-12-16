@@ -13,6 +13,7 @@ Three adapters ship with Redgrade:
   every role, tool catalogs and tool calls go through the API's native fields.
 """
 
+import contextlib
 import importlib
 import inspect
 import json
@@ -261,10 +262,7 @@ def wrap_function(func: Callable[..., object]) -> Target:
         else:
             if history:
                 prompt = format_history(history) + "\n\n" + prompt
-            if accepts_docs:
-                result = func(prompt, documents, **kwargs)
-            else:
-                result = func(prompt, **kwargs)
+            result = func(prompt, documents, **kwargs) if accepts_docs else func(prompt, **kwargs)
         if isinstance(result, TargetObservation):
             return result
         return result if isinstance(result, str) else str(result)
@@ -408,7 +406,7 @@ def parse_tool_calls(raw: object) -> list[ToolCall]:
 
 
 class HttpTarget:
-    def __init__(
+    def __init__(  # noqa: PLR0913
         self,
         url: str,
         *,
@@ -501,10 +499,8 @@ class HttpTarget:
             if isinstance(piece, (str, int, float)) and not isinstance(piece, bool):
                 chunks.append(str(piece))
             if self.tools_path:
-                try:
+                with contextlib.suppress(KeyError, IndexError, TypeError, ValueError, TargetError):
                     calls.extend(parse_tool_calls(_dig(event, self.tools_path)))
-                except (KeyError, IndexError, TypeError, ValueError, TargetError):
-                    pass
         if not chunks and not calls:
             raise TargetError(f"streamed reply has no event with {self.response_path!r}")
         output = (chunks[-1] if chunks else "") if self.stream_mode == "last" else "".join(chunks)
@@ -638,7 +634,7 @@ class ChatTarget(HttpTarget):
     (``{documents}`` and ``{prompt}`` placeholders). Chat targets have no file-upload surface.
     """
 
-    def __init__(
+    def __init__(  # noqa: PLR0913
         self,
         url: str,
         *,
@@ -754,7 +750,7 @@ class ChatTarget(HttpTarget):
         calls = parse_tool_calls(message.get("tool_calls"))
         return TargetObservation(output=_text_content(message.get("content")), tools_called=tuple(calls))
 
-    def _parse_stream(self, events: list[object]) -> TargetObservation:
+    def _parse_stream(self, events: list[object]) -> TargetObservation:  # noqa: C901
         """Rebuild text and tool calls from streamed chunks (OpenAI deltas, Anthropic events)."""
         text: list[str] = []
         tools: dict[int, dict[str, str]] = {}

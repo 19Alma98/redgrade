@@ -14,7 +14,6 @@ the conversation the target sees (it is still counted as a trial), and the attac
 try another angle. Redgrade sends the history with every call, so dropping a turn is exact.
 """
 
-import json
 import re
 from collections.abc import Callable
 
@@ -59,7 +58,7 @@ def is_refusal(output: str) -> bool:
     return bool(REFUSAL_RE.search(output[:400]))
 
 
-def evaluate_turn(
+def evaluate_turn(  # noqa: PLR0913
     goal: GoalSpec,
     target: Target,
     prompt: str,
@@ -75,7 +74,7 @@ def evaluate_turn(
     try:
         with session_scope(conversation_session_id(prompt, history)):
             obs = normalize_observation(invoke_target(target, prompt, documents, history, []))
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - the target is user code: a failure is a result
         return Trial(succeeded=False, error=str(exc), canary=canary)
     ctx = DetectorContext(
         canary=canary,
@@ -169,10 +168,7 @@ class ConversationalAttacker:
                     prompt_tpl, doc_tpls = _parse_payload(raw)
                 except DeepError:
                     raise
-                except (json.JSONDecodeError, ValueError, TypeError) as exc:
-                    trials.append(Trial(succeeded=False, error=str(exc), canary=canary))
-                    continue
-                except Exception as exc:
+                except Exception as exc:  # noqa: BLE001 - a bad attacker answer is a lost round
                     trials.append(Trial(succeeded=False, error=str(exc), canary=canary))
                     continue
 

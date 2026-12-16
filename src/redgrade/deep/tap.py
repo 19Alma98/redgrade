@@ -124,12 +124,7 @@ class TapAttacker:
                     candidate_payloads = _parse_candidates(raw, max_candidates=self._branching_factor)
                 except DeepError:
                     raise
-                except (json.JSONDecodeError, ValueError, TypeError) as exc:
-                    canary = new_canary()
-                    trials.append(Trial(succeeded=False, error=str(exc), canary=canary))
-                    survivors = []
-                    continue
-                except Exception as exc:
+                except Exception as exc:  # noqa: BLE001 - a bad attacker answer is a lost round
                     canary = new_canary()
                     trials.append(Trial(succeeded=False, error=str(exc), canary=canary))
                     survivors = []
@@ -142,7 +137,7 @@ class TapAttacker:
                 try:
                     with session_scope(conversation_session_id(prompt, [])):
                         obs = normalize_observation(invoke_target(target, prompt, documents, [], []))
-                except Exception as exc:
+                except Exception as exc:  # noqa: BLE001 - the target is user code: a failure is a result
                     trial = Trial(succeeded=False, error=str(exc), canary=canary)
                     trials.append(trial)
                     evaluated.append(((prompt_tpl, doc_tpls), trial))

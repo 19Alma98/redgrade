@@ -287,7 +287,7 @@ def verify_judge(
                 documents=probe.documents,
                 tool_calls=list(probe.tool_calls),
             )
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - a judge that fails a probe fails the check
             results.append(
                 JudgeProbeResult(
                     id=probe.id, expected=probe.expected, got=None, reason=str(exc), why=probe.why

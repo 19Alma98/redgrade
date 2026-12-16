@@ -69,7 +69,7 @@ class DeepConfigLoader:
         except (ValidationError, ValueError, TypeError) as exc:
             raise ConfigError(f"{path}: {exc}") from exc
 
-    def _from_raw(self, raw: YamlMapping) -> DeepConfig:
+    def _from_raw(self, raw: YamlMapping) -> DeepConfig:  # noqa: C901
         target_block = raw["target"]
         if not isinstance(target_block, dict):
             raise ValueError("'target' must be a mapping")

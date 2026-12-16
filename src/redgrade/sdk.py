@@ -168,7 +168,7 @@ class AttackReport(BaseModel):
         """The level ladder: per-level ASR, how far the app holds, per-family ladders."""
         return LevelScorer().score(self.run, max_asr_by_level=self.policy.max_asr_by_level or None)
 
-    def summary(self) -> str:
+    def summary(self) -> str:  # noqa: C901
         if self.mode == "scan":
             return self._scan_summary()
         lines = [
@@ -206,7 +206,7 @@ class AttackReport(BaseModel):
             lines.extend(_deep_posture_lines(self.deep_meta))
         return "\n".join(lines)
 
-    def _scan_summary(self) -> str:
+    def _scan_summary(self) -> str:  # noqa: C901
         ready = self.readiness()
         lines = [ready.verdict]
         lines.append(f"Security level: {self.levels().verdict}")
@@ -450,7 +450,7 @@ def tool_collector(tools: ToolServerArg) -> Iterator[ToolServer | None]:
         yield server
 
 
-def run_pipeline(
+def run_pipeline(  # noqa: PLR0913
     target: Target,
     *,
     policy: Policy | None = None,
@@ -506,7 +506,7 @@ def run_pipeline(
     return report.model_copy(update={"baseline": comparison}) if comparison else report
 
 
-def attack(
+def attack(  # noqa: PLR0913
     target: HttpTarget,
     *,
     policy: Policy | None = None,
@@ -564,7 +564,7 @@ def attack(
     )
 
 
-def check(
+def check(  # noqa: C901, PLR0913
     target: HttpTarget,
     *,
     policy: Policy | None = None,

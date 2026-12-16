@@ -141,7 +141,7 @@ def _status(result: AttackResult) -> Status:
     return "still_vulnerable" if result.successes else "fixed"
 
 
-def replay(
+def replay(  # noqa: PLR0913
     target: Target,
     source: Source,
     *,

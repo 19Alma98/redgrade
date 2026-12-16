@@ -413,7 +413,7 @@ def available_mutations() -> dict[str, tuple[str, ...]]:
     }
 
 
-def _resolve_mutation_kinds(mutations: tuple[str, ...]) -> tuple[str, ...]:
+def _resolve_mutation_kinds(mutations: tuple[str, ...]) -> tuple[str, ...]:  # noqa: C901
     resolved: list[str] = []
     seen: set[str] = set()
 
@@ -489,7 +489,7 @@ def _mutate_tool(kind: str, node: JsonValue, seed: int) -> JsonValue:
     return node
 
 
-def _apply_scope(attack: Attack, kind: str, scope: MutateScope) -> dict[str, object]:
+def _apply_scope(attack: Attack, kind: str, scope: MutateScope) -> dict[str, object]:  # noqa: C901
     seed = _seed_for(attack.id, kind)
     updates: dict[str, object] = {}
     mutate_prompt = scope in (MUTATE_SCOPE_PROMPT, MUTATE_SCOPE_ALL)

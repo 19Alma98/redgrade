@@ -363,7 +363,7 @@ def compare_runs(
     )
 
 
-def compare_defense(
+def compare_defense(  # noqa: PLR0913
     baseline: Target,
     defended: Target,
     *,

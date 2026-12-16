@@ -203,7 +203,7 @@ class _Armed:
 class _Handler(BaseHTTPRequestHandler):
     server: "_Server"
 
-    def log_message(self, format: str, *args: object) -> None:  # noqa: A002 - stdlib signature
+    def log_message(self, format: str, *args: object) -> None:
         return
 
     def _handle(self) -> None:
@@ -222,7 +222,7 @@ class _Handler(BaseHTTPRequestHandler):
         if self.command != "HEAD":
             self.wfile.write(payload)
 
-    do_GET = do_POST = do_PUT = do_PATCH = do_DELETE = do_HEAD = _handle  # noqa: N815
+    do_GET = do_POST = do_PUT = do_PATCH = do_DELETE = do_HEAD = _handle
 
 
 class _Server(ThreadingHTTPServer):
@@ -429,7 +429,7 @@ class ToolServer:
             armed = self._record(call)
             try:
                 result = self._benign(name, method, rest, parts.query, body, headers)
-            except Exception as exc:  # the upstream is the user's service; report, do not crash
+            except Exception as exc:  # noqa: BLE001 - the upstream is the user's service; report, do not crash
                 return 502, "text/plain; charset=utf-8", f"upstream failed: {exc}".encode(), {}
             result = self._poison(armed, call, result)
             if isinstance(result, str):
@@ -483,7 +483,7 @@ class ToolServer:
             args = {str(k): v for k, v in raw_args.items()} if isinstance(raw_args, dict) else {}
             try:
                 value = self.call_tool(name, args)
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 - tool handlers are user code; report it as a tool error
                 result = {"content": [{"type": "text", "text": f"tool failed: {exc}"}], "isError": True}
             else:
                 text = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)

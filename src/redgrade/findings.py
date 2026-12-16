@@ -440,7 +440,7 @@ def family_bounds(run: RunResult, required_level: int) -> list[FamilyBound]:
     ]
 
 
-def assess_readiness(
+def assess_readiness(  # noqa: C901, PLR0913
     run: RunResult,
     findings: list[Finding],
     ladder: LevelPosture,
@@ -475,9 +475,11 @@ def assess_readiness(
     for f in findings:
         if f.advisory:
             advisory.append(f.id)
-        elif f.severity == SEVERITY_CRITICAL:
-            blocking.append(f.id)
-        elif f.level is None or (f.level <= required_level and status.get(f.level) == "broken"):
+        elif (
+            f.severity == SEVERITY_CRITICAL
+            or f.level is None
+            or (f.level <= required_level and status.get(f.level) == "broken")
+        ):
             blocking.append(f.id)
         else:
             non_blocking.append(f.id)
@@ -607,7 +609,7 @@ def _clip(text: str, n: int = 300) -> str:
     return text if len(text) <= n else text[: n - 1] + "…"
 
 
-def findings_markdown(
+def findings_markdown(  # noqa: C901
     readiness: Readiness, findings: list[Finding], *, include_output: bool = True
 ) -> list[str]:
     lines = [f"**{readiness.verdict}**", ""]
