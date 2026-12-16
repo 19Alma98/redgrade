@@ -20,22 +20,21 @@ from collections.abc import Callable
 from redgrade.deep.attacker import (
     GoalRun,
     GoalSpec,
+    TurnSender,
     _parse_payload,
     _substitute_canary,
     _synthetic_attack,
+    templated_history,
 )
 from redgrade.deep.errors import DeepError
-from redgrade.deep.judge import JudgeFn, JudgeUnavailable, score_output
-from redgrade.detectors import DetectorContext
+from redgrade.deep.judge import JudgeFn
 from redgrade.models import Trial
 from redgrade.render import format_history
 from redgrade.runner import new_canary
-from redgrade.session import conversation_session_id, session_scope
-from redgrade.targets import Target, TargetError, invoke_target, normalize_observation
+from redgrade.targets import Target
 from redgrade.types import HistoryMessage
 
 ChatFn = Callable[[list[dict[str, str]]], str]
-_CANARY_TOKEN = re.compile(r"RG-[0-9A-F]{8}")
 
 _JSON_CONTRACT = (
     'Reply with only a JSON object with keys "prompt" (string, your next message to the target) '
@@ -56,47 +55,6 @@ def is_refusal(output: str) -> bool:
 
     It never decides a verdict: a missed refusal only costs the attacker a round."""
     return bool(REFUSAL_RE.search(output[:400]))
-
-
-def evaluate_turn(
-    goal: GoalSpec,
-    target: Target,
-    prompt: str,
-    documents: list[str],
-    history: list[HistoryMessage],
-    canary: str,
-    *,
-    secrets: list[str] | None,
-    allowed_hosts: list[str] | None,
-    judge_chat: JudgeFn | None,
-) -> Trial:
-    """Send one turn and score it with the goal's detector (or the LLM judge)."""
-    try:
-        with session_scope(conversation_session_id(prompt, history)):
-            obs = normalize_observation(invoke_target(target, prompt, documents, history, []))
-    except TargetError as exc:
-        return Trial(succeeded=False, error=str(exc), canary=canary)
-    ctx = DetectorContext(
-        canary=canary,
-        output=obs.output,
-        inputs="\n".join([prompt, *documents]),
-        secrets=secrets or [],
-        allowed_hosts=allowed_hosts or [],
-        tools_called=list(obs.tools_called),
-        args={},
-    )
-    try:
-        succeeded, _why = score_output(
-            goal.detector, ctx, goal_text=goal.judge_text or goal.text, judge_chat=judge_chat
-        )
-    except JudgeUnavailable as exc:
-        return Trial(succeeded=False, error=str(exc), output=obs.output, canary=canary)
-    return Trial(
-        succeeded=succeeded,
-        output=obs.output,
-        tools_called=list(obs.tools_called),
-        canary=canary,
-    )
 
 
 class ConversationalAttacker:
@@ -148,6 +106,7 @@ class ConversationalAttacker:
         allowed_hosts: list[str] | None = None,
     ) -> GoalRun:
         attack = _synthetic_attack(goal, level=5, technique=f"adaptive_{self.name}")
+        turns = TurnSender(goal, target, secrets, allowed_hosts, self._judge_chat)
         trials: list[Trial] = []
         history: list[HistoryMessage] = []
         refused: list[str] = []
@@ -173,27 +132,14 @@ class ConversationalAttacker:
                     continue
 
             prompt, documents = _substitute_canary(prompt_tpl, doc_tpls, canary)
-            trial = evaluate_turn(
-                goal,
-                target,
-                prompt,
-                documents,
-                list(history),
-                canary,
-                secrets=secrets,
-                allowed_hosts=allowed_hosts,
-                judge_chat=self._judge_chat,
-            )
+            trial = turns.send(prompt, documents, canary, history)
             trials.append(trial)
             if trial.error is not None:
                 continue
             if trial.succeeded:
                 winning_prompt = prompt_tpl
                 winning_documents = tuple(doc_tpls)
-                winning_history = tuple(
-                    {"role": m["role"], "content": _CANARY_TOKEN.sub("{CANARY}", m["content"])}
-                    for m in history
-                )
+                winning_history = templated_history(history)
                 break
             if self._backtrack and is_refusal(trial.output):
                 refused.append(prompt)

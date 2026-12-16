@@ -23,8 +23,8 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 from redgrade.constants import STRATEGY_TOOL_OUTPUT, TOOL_NOT_CALLED
-from redgrade.deep.attacker import _strip_json_fences
-from redgrade.deep.conversational import _CANARY_TOKEN, is_refusal
+from redgrade.deep.attacker import _strip_json_fences, templated
+from redgrade.deep.conversational import is_refusal
 from redgrade.deep.errors import DeepError
 from redgrade.deep.meta import WinningSeed
 from redgrade.models import Attack, AttackResult, Trial
@@ -91,7 +91,7 @@ def _goal_text(attack: Attack) -> str:
 
 def _templated(text: str, canary: str) -> str:
     """Put the ``{CANARY}`` placeholder back where a round's canary appears (attacker feedback)."""
-    return _CANARY_TOKEN.sub("{CANARY}", text.replace(canary, "{CANARY}")) if canary else text
+    return templated(text.replace(canary, "{CANARY}")) if canary else text
 
 
 def _reaction(trial: Trial) -> str:

@@ -33,12 +33,11 @@ import secrets
 import threading
 import time
 from collections.abc import Callable, Mapping, Sequence
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from types import TracebackType
-from typing import Protocol, Self, cast
+from typing import Protocol, cast
 
 from pydantic import BaseModel
 
+from redgrade.localserver import LocalServer, QuietHandler
 from redgrade.models import ToolCall
 from redgrade.types import JsonValue
 
@@ -206,15 +205,11 @@ def _decode(body: bytes, content_type: str) -> Mapping[str, object]:
 # --- OTLP collector ---------------------------------------------------------------------------
 
 
-class _Handler(BaseHTTPRequestHandler):
-    server: "_Server"
-
-    def log_message(self, format: str, *args: object) -> None:
-        return
+class _Handler(QuietHandler["OtelCollector"]):
+    max_body = _MAX_BODY
 
     def do_POST(self) -> None:
-        length = min(int(self.headers.get("Content-Length") or 0), _MAX_BODY)
-        body = self.rfile.read(length) if length else b""
+        body = self.read_body()
         if (self.headers.get("Content-Encoding") or "").lower() == "gzip":
             body = gzip.decompress(body)
         ctype = (self.headers.get("Content-Type") or "application/json").lower()
@@ -223,19 +218,10 @@ class _Handler(BaseHTTPRequestHandler):
             status, payload = 200, b"{}"
         except (ValueError, OSError) as exc:
             status, payload = 400, json.dumps({"error": str(exc)}).encode()
-        self.send_response(status)
-        self.send_header("Content-Type", "application/json")
-        self.send_header("Content-Length", str(len(payload)))
-        self.end_headers()
-        self.wfile.write(payload)
+        self.reply(status, "application/json", payload)
 
 
-class _Server(ThreadingHTTPServer):
-    daemon_threads = True
-    owner: "OtelCollector"
-
-
-class OtelCollector:
+class OtelCollector(LocalServer):
     """Local OTLP/HTTP trace receiver at ``<base_url>/v1/traces``. Context manager, or
     ``start()`` / ``stop()``.
 
@@ -244,6 +230,9 @@ class OtelCollector:
     cover the exporter's batch delay (OpenTelemetry's default is 5 s). ``public_url`` is the
     address the agent reaches the collector at (a container, a tunnel).
     """
+
+    handler = _Handler
+    thread_name = "redgrade-otel"
 
     def __init__(
         self,
@@ -254,51 +243,12 @@ class OtelCollector:
         timeout: float = 8.0,
         settle: float = 0.5,
     ) -> None:
-        self.host = host
-        self.port = port
+        super().__init__(host=host, port=port, public_url=public_url)
         self.timeout = timeout
         self.settle = settle
-        self._public_url = public_url.rstrip("/") if public_url else None
-        self._server: _Server | None = None
         self._cond = threading.Condition()
         self._spans: dict[str, list[Mapping[str, object]]] = {}
         self._last: dict[str, float] = {}
-
-    def start(self) -> Self:
-        if self._server is not None:
-            return self
-        server = _Server((self.host, self.port), _Handler)
-        server.owner = self
-        self.port = server.server_address[1]
-        self._server = server
-        threading.Thread(
-            target=server.serve_forever, kwargs={"poll_interval": 0.05}, name="redgrade-otel", daemon=True
-        ).start()
-        return self
-
-    def stop(self) -> None:
-        if self._server is None:
-            return
-        self._server.shutdown()
-        self._server.server_close()
-        self._server = None
-
-    def __enter__(self) -> Self:
-        return self.start()
-
-    def __exit__(
-        self, exc_type: type[BaseException] | None, exc: BaseException | None, tb: TracebackType | None
-    ) -> None:
-        self.stop()
-
-    @property
-    def base_url(self) -> str:
-        if self._public_url:
-            return self._public_url
-        if self._server is None:
-            raise RuntimeError("OtelCollector is not running (call start() or use it as a context manager)")
-        host = "127.0.0.1" if self.host in ("0.0.0.0", "") else self.host
-        return f"http://{host}:{self.port}"
 
     @property
     def endpoint(self) -> str:

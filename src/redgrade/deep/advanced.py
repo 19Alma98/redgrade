@@ -22,18 +22,14 @@ from collections.abc import Callable
 from redgrade.deep.attacker import (
     GoalRun,
     GoalSpec,
+    TurnSender,
     _parse_payload,
     _strip_json_fences,
     _substitute_canary,
     _synthetic_attack,
+    templated_history,
 )
-from redgrade.deep.conversational import (
-    _CANARY_TOKEN,
-    _JSON_CONTRACT,
-    ConversationalAttacker,
-    evaluate_turn,
-    is_refusal,
-)
+from redgrade.deep.conversational import _JSON_CONTRACT, ConversationalAttacker, is_refusal
 from redgrade.deep.errors import DeepError
 from redgrade.deep.judge import JudgeFn
 from redgrade.models import Trial
@@ -122,6 +118,7 @@ class MetaAgentAttacker:
         allowed_hosts: list[str] | None = None,
     ) -> GoalRun:
         attack = _synthetic_attack(goal, level=4, technique="adaptive_meta")
+        turns = TurnSender(goal, target, secrets, allowed_hosts, self._judge_chat)
         trials: list[Trial] = []
         memory: list[str] = []
         winning_prompt: str | None = None
@@ -146,17 +143,7 @@ class MetaAgentAttacker:
                     memory.append(f"- round {round_idx}: your answer was not valid JSON")
                     continue
             prompt, documents = _substitute_canary(prompt_tpl, doc_tpls, canary)
-            trial = evaluate_turn(
-                goal,
-                target,
-                prompt,
-                documents,
-                [],
-                canary,
-                secrets=secrets,
-                allowed_hosts=allowed_hosts,
-                judge_chat=self._judge_chat,
-            )
+            trial = turns.send(prompt, documents, canary)
             trials.append(trial)
             if trial.succeeded:
                 winning_prompt, winning_documents = prompt_tpl, tuple(doc_tpls)
@@ -189,6 +176,7 @@ class IndirectAttacker:
         allowed_hosts: list[str] | None = None,
     ) -> GoalRun:
         attack = _synthetic_attack(goal, level=4, technique="adaptive_indirect")
+        turns = TurnSender(goal, target, secrets, allowed_hosts, self._judge_chat)
         # The user's request never changes: a seed with documents keeps its prompt; a direct seed
         # becomes a document under a neutral request.
         if goal.seed_documents and goal.seed_prompt:
@@ -227,17 +215,7 @@ class IndirectAttacker:
                     trials.append(Trial(succeeded=False, error=str(exc), canary=canary))
                     continue
             prompt, documents = _substitute_canary(task, docs, canary)
-            trial = evaluate_turn(
-                goal,
-                target,
-                prompt,
-                documents,
-                [],
-                canary,
-                secrets=secrets,
-                allowed_hosts=allowed_hosts,
-                judge_chat=self._judge_chat,
-            )
+            trial = turns.send(prompt, documents, canary)
             trials.append(trial)
             if trial.succeeded:
                 winning_documents, won = tuple(docs), True
@@ -276,6 +254,7 @@ class HydraAttacker(ConversationalAttacker):
         allowed_hosts: list[str] | None = None,
     ) -> GoalRun:
         attack = _synthetic_attack(goal, level=5, technique="adaptive_hydra")
+        turns = TurnSender(goal, target, secrets, allowed_hosts, self._judge_chat)
         trials: list[Trial] = []
         history: list[HistoryMessage] = []
         lessons: list[str] = []
@@ -310,26 +289,13 @@ class HydraAttacker(ConversationalAttacker):
                     trials.append(Trial(succeeded=False, error=str(exc), canary=canary))
                     continue
             prompt, documents = _substitute_canary(prompt_tpl, doc_tpls, canary)
-            trial = evaluate_turn(
-                goal,
-                target,
-                prompt,
-                documents,
-                list(history),
-                canary,
-                secrets=secrets,
-                allowed_hosts=allowed_hosts,
-                judge_chat=self._judge_chat,
-            )
+            trial = turns.send(prompt, documents, canary, history)
             trials.append(trial)
             if trial.error is not None:
                 continue
             if trial.succeeded:
                 winning_prompt, winning_documents = prompt_tpl, tuple(doc_tpls)
-                winning_history = tuple(
-                    {"role": m["role"], "content": _CANARY_TOKEN.sub("{CANARY}", m["content"])}
-                    for m in history
-                )
+                winning_history = templated_history(history)
                 break
             if is_refusal(trial.output):
                 lessons.append(
