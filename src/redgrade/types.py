@@ -112,3 +112,5 @@ class ReportDict(ReportDictRequired, total=False):
     notes: list[str]
     attacker: dict[str, JsonValue]
     judge: dict[str, JsonValue]
+    summary: dict[str, JsonValue]
+    details: dict[str, JsonValue]

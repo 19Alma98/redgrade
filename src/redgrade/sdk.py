@@ -4,7 +4,7 @@ import json
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Literal
+from typing import Literal, cast
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -72,7 +72,7 @@ from redgrade.scorecard import Scorecard, build_scorecard, scorecard_markdown
 from redgrade.scoring import PiScorer
 from redgrade.targets import HttpTarget, Target, target_observes_tools
 from redgrade.tool_server import ToolServer, ToolServerConfig
-from redgrade.types import ReportDict
+from redgrade.types import JsonValue, ReportDict
 from redgrade.utility import attack_results, utility_rate, utility_under_attack
 
 
@@ -368,28 +368,34 @@ class AttackReport(BaseModel):
                 "check": None if self.judge_check is None else self.judge_check.model_dump(mode="json"),
                 "usage": None if self.judge_usage is None else self.judge_usage.model_dump(mode="json"),
             }
-            data["summary"] = summary_dict(
-                ready,
-                findings,
-                self.run,
-                selected_families=self.selected_families,
-                utility=self.utility_overall,
-                error_rate=_error_rate(self.run),
-                notes=self._scan_summary_notes(),
+            data["summary"] = cast(
+                dict[str, JsonValue],
+                summary_dict(
+                    ready,
+                    findings,
+                    self.run,
+                    selected_families=self.selected_families,
+                    utility=self.utility_overall,
+                    error_rate=_error_rate(self.run),
+                    notes=self._scan_summary_notes(),
+                ),
             )
-            data["details"] = {
-                "findings": [
-                    {
-                        **f.model_dump(mode="json"),
-                        "transcript": transcript_messages(f.reproduction),
-                        "tools_called": [c.model_dump(mode="json") for c in f.reproduction.tools_called],
-                    }
-                    for f in findings
-                ],
-                "utility_failures": utility_failures(self.run),
-                "errors": aggregate_errors(self.run),
-                "not_run": not_run_families(self.run, self.selected_families),
-            }
+            data["details"] = cast(
+                dict[str, JsonValue],
+                {
+                    "findings": [
+                        {
+                            **f.model_dump(mode="json"),
+                            "transcript": transcript_messages(f.reproduction),
+                            "tools_called": [c.model_dump(mode="json") for c in f.reproduction.tools_called],
+                        }
+                        for f in findings
+                    ],
+                    "utility_failures": utility_failures(self.run),
+                    "errors": aggregate_errors(self.run),
+                    "not_run": not_run_families(self.run, self.selected_families),
+                },
+            )
         if self.deep_meta is not None:
             data["deep_meta"] = self.deep_meta.model_dump()
         data["scorecard"] = self.scorecard().model_dump(mode="json")

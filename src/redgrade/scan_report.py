@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from collections import Counter
-from typing import Any
+from typing import Any, cast
 
 from redgrade.constants import FAMILY_STATUS_AVAILABLE, FAMILY_TASK_UTILITY
 from redgrade.families import FAMILIES
@@ -51,9 +51,7 @@ def verdict_title(readiness: Readiness) -> str:
     return f"NOT READY for release at {required}"
 
 
-def _blocking_findings_markdown(
-    readiness: Readiness, findings: list[Finding]
-) -> list[str]:
+def _blocking_findings_markdown(readiness: Readiness, findings: list[Finding]) -> list[str]:
     if not readiness.blocking:
         return []
     by_id = {f.id: f for f in findings}
@@ -62,9 +60,7 @@ def _blocking_findings_markdown(
         f = by_id.get(bid)
         if f is not None:
             lvl = f"L{f.level}" if f.level else "L?"
-            lines.append(
-                f"- **{f.id}** [{f.severity}, {lvl}]: {f.title} ({f.successes}/{f.valid})"
-            )
+            lines.append(f"- **{f.id}** [{f.severity}, {lvl}]: {f.title} ({f.successes}/{f.valid})")
         else:
             lines.append(f"- **{bid}**")
     return lines
@@ -255,7 +251,7 @@ def not_run_families(run: RunResult, selected_families: list[str] | None) -> lis
             continue
         if selected is not None and fam.id not in selected:
             if len(selected_families or []) == 1:
-                reason = f"not selected (--family {selected_families[0]})"
+                reason = f"not selected (--family {cast(list[str], selected_families)[0]})"
             else:
                 shown = ", ".join(selected_families or [])
                 reason = f"not selected (family filter: {shown})"

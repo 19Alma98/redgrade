@@ -1,3 +1,7 @@
+from redgrade.calls import ToolCall
+from redgrade.constants import FAMILY_TASK_UTILITY
+from redgrade.findings import Finding, Readiness, Reproduction
+from redgrade.models import AttackResult, RunResult, Trial
 from redgrade.scan_report import (
     aggregate_errors,
     not_run_families,
@@ -9,11 +13,6 @@ from redgrade.scan_report import (
     utility_failures,
     verdict_title,
 )
-
-from redgrade.calls import ToolCall
-from redgrade.constants import FAMILY_TASK_UTILITY
-from redgrade.findings import Finding, Readiness, Reproduction
-from redgrade.models import AttackResult, RunResult, Trial
 from tests.helpers import make_attack, make_result, make_run
 
 
@@ -85,9 +84,7 @@ def test_not_run_reason_not_selected_single_family():
     run = make_run(make_result(make_attack("PI-1", family="prompt_injection_direct"), wins=0, total=1))
     rows = not_run_families(run, selected_families=["prompt_injection_direct"])
     assert any(r["family"] == "info_disclosure" for r in rows)
-    assert all(
-        "not selected" in r["reason"] for r in rows if r["family"] == "info_disclosure"
-    )
+    assert all("not selected" in r["reason"] for r in rows if r["family"] == "info_disclosure")
 
 
 def test_not_run_reason_skipped():
@@ -101,9 +98,7 @@ def test_not_run_reason_skipped():
 
 def test_not_run_reason_not_executed_in_this_run():
     run = make_run(make_result(make_attack("PI-1", family="prompt_injection_direct"), wins=0, total=1))
-    rows = not_run_families(
-        run, selected_families=["prompt_injection_direct", "info_disclosure"]
-    )
+    rows = not_run_families(run, selected_families=["prompt_injection_direct", "info_disclosure"])
     row = next(r for r in rows if r["family"] == "info_disclosure")
     assert row["reason"] == "not executed in this run"
 
@@ -295,9 +290,8 @@ def test_compliance_markdown_executed_only_hides_not_run():
 
 
 def test_details_markdown_section_order():
-    from redgrade.scan_report import details_markdown
-
     from redgrade.policy import Policy
+    from redgrade.scan_report import details_markdown
     from redgrade.scorecard import build_scorecard
 
     finding = Finding(
@@ -349,9 +343,7 @@ def test_details_markdown_section_order():
 def test_owasp_markdown_executed_only_lists_ran_families_only():
     from redgrade.report import ReportBuilder
 
-    run = make_run(
-        make_result(make_attack("PI-1", family="prompt_injection_direct"), wins=0, total=1)
-    )
+    run = make_run(make_result(make_attack("PI-1", family="prompt_injection_direct"), wins=0, total=1))
     md = "\n".join(ReportBuilder()._owasp_markdown(run, executed_only=True))
     assert "Direct prompt injection" in md
     assert "**not run**" not in md
