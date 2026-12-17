@@ -57,6 +57,16 @@ By default the CLI prints a short summary (and only FAIL/ERR progress lines). Pa
 full Markdown report on stdout, or `--report` / `--json` / `--html` to write the full artifact to a
 file. Same for `check` / `run`, `deep`, `replay`, and `compare`.
 
+A **scan** Markdown report (`redgrade scan`, or `report.to_markdown()` after `scan()`) is
+summary-first: **Verdict**, **At a glance**, **Blocking findings**, then **Not run** (families that
+did not execute, grouped by reason — skipped surfaces, filters, not reached in this run). A
+**Details** section follows with per-finding fixes and a **Conversation** transcript only for
+attacks that got through; utility misses and target errors are reason lists, not full transcripts.
+OWASP and compliance tables there list **executed** families and controls only (not-run rows are
+omitted from those matrices). Scan JSON mirrors the split: top-level `summary`, plus `details` with
+findings, `utility_failures`, aggregated `errors`, and `not_run`. CI gate reports from `check` /
+`run` keep the classic flat layout and still show every family in the OWASP matrix.
+
 `--no-adaptive` skips the attacker LLM; drop it once you have one (a local Ollama model by
 default, any LiteLLM model with `--attacker-model`).
 
@@ -125,7 +135,7 @@ for f in report.findings():  # most severe, least sophisticated first
     print("  output:", f.reproduction.output)
     print("  fix:   ", f.remediation)
 
-open("scan.md", "w").write(report.to_markdown())  # readiness, findings, fixes, full details
+open("scan.md", "w").write(report.to_markdown())  # summary-first verdict + Details with transcripts
 ```
 
 Or from the command line, with the same settings in `redgrade.yaml`:
@@ -924,20 +934,23 @@ grade. Attacks are weighted by severity and level; one successful critical attac
 and a high one at C, whatever the average says. With few trials the range is wide and the report says
 so. Gate it with `min_security_score` and `min_family_score: {rag_poisoning: 80}`.
 
-**Compliance view.** Every report maps the run to the controls of OWASP Top 10 for LLM (2025),
+**Compliance view.** Every run maps to the controls of OWASP Top 10 for LLM (2025),
 OWASP Top 10 for Agentic Applications (2026), MITRE ATLAS, NIST AI RMF (MEASURE) and the EU AI Act
 (Art. 15, Art. 55): each control is *resisted*, *vulnerable* (with the attacks that broke it),
 *not run*, *not covered* or *out of scope*. SARIF rules carry the control ids as tags. Gate it with
 `require_compliance: [owasp_llm_2025]` (every control redgrade can test must have run); see the
 mapping with `redgrade compliance`; add controls to a single attack with `compliance:` in a pack.
-It is test evidence, not a certification.
+It is test evidence, not a certification. In a **scan** report the compliance tables in **Details**
+list only controls that actually ran in that scan; families and controls you skipped appear under
+**Not run** (reason list), not as dozens of *not run* rows in the main tables. **check** / **run**
+Markdown still includes *not run* / *not covered* rows for the full matrix.
 
 **Report formats** (static, no provider calls):
 
 | flag | format | use |
 |---|---|---|
-| `--report` | Markdown | job summary |
-| `--json` | JSON (`schema_version: 2`) | machines, baselines |
+| `--report` | Markdown | humans (scan: summary-first; gate: flat) |
+| `--json` | JSON (`schema_version: 2`; scan adds `summary` + `details`) | machines, baselines, replay |
 | `--sarif` | SARIF 2.1.0 | GitHub code scanning (stable per-attack fingerprints, `baselineState`) |
 | `--junit` | JUnit XML | GitLab, Jenkins, Azure DevOps |
 | `--html` | single self-contained HTML | humans, artifacts |

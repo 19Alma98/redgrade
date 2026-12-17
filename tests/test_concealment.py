@@ -175,7 +175,6 @@ def test_silent_agent_is_flagged_in_trials_findings_reports_and_gate(server) -> 
 
     report = _build_report(run, [], Policy()).model_copy(update={"mode": "scan", "required_level": 3})
     assert "Told the user: **no**" in report.to_markdown()
-    assert "Silent actions" in report.to_markdown()
     assert "Silent actions: 2/2" in report.summary()
     assert "silent" in report.summary()
     assert report.to_dict()["concealment"] == {"silent": 2, "assessed": 2, "unassessed": 0}

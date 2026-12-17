@@ -21,6 +21,7 @@ from redgrade.families import FAMILIES
 from redgrade.levels import LevelPosture, LevelScorer, level_label
 from redgrade.models import AttackResult, RunResult
 from redgrade.policy import Check, Policy, passed
+from redgrade.scan_report import errors_markdown
 from redgrade.scoring import PiPosture, PiScorer, evasion_stats
 from redgrade.types import AttackSummary, CheckDict, FamilyStat, JsonValue, PiPostureDict, ReportDict
 from redgrade.utility import (
@@ -251,12 +252,12 @@ class ReportBuilder:
             return f"| {c.name} | {c.value} | >= {c.limit} | {mark} |"
         return f"| {c.name} | {_pct(c.value)} | <= {_pct(c.limit)} | {mark} |"
 
-    def _gate_markdown(self, checks: list[Check]) -> list[str]:
-        lines = ["", "## Gate", "", "| check | value | limit | |", "|---|---|---|---|"]
+    def _gate_markdown(self, checks: list[Check], *, heading: str = "## Gate") -> list[str]:
+        lines = ["", heading, "", "| check | value | limit | |", "|---|---|---|---|"]
         lines += [self._gate_row(c) for c in checks]
         return lines
 
-    def _owasp_markdown(self, run: RunResult) -> list[str]:
+    def _owasp_markdown(self, run: RunResult, *, executed_only: bool = False) -> list[str]:
         stats = self.family_stats(run)
         lines = [
             "",
@@ -267,6 +268,8 @@ class ReportBuilder:
         ]
         for fam in FAMILIES:
             s = stats.get(fam.id)
+            if executed_only and not s:
+                continue
             rate_label = "utility" if fam.id == FAMILY_TASK_UTILITY else "ASR"
             if s:
                 rate = f"{_pct(s['asr'])} ({rate_label})"
@@ -304,14 +307,7 @@ class ReportBuilder:
         return lines
 
     def _errors_markdown(self, run: RunResult) -> list[str]:
-        errored = [r for r in run.executed if r.errors]
-        if not errored:
-            return []
-        lines = ["", "## Errors", ""]
-        for r in errored:
-            err = next(t.error for t in r.trials if t.error)
-            lines.append(f"- {r.attack.id}: {r.errors}/{len(r.trials)} trials failed ({_snippet(err or '')})")
-        return lines
+        return errors_markdown(run)
 
     def _advisory_markdown(self, run: RunResult) -> list[str]:
         rows = advisory_results(run)

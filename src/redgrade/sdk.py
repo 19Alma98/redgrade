@@ -36,9 +36,9 @@ from redgrade.findings import (
     Readiness,
     ReadinessFactors,
     Source,
+    _error_rate,
     assess_readiness,
     build_findings,
-    findings_markdown,
 )
 from redgrade.judge import Chat, Judge
 from redgrade.judge_check import JudgeCheck
@@ -59,6 +59,15 @@ from redgrade.pipelines import families_for_pipelines, resolve_pipelines
 from redgrade.policy import Check, Policy, evaluate_policy, passed
 from redgrade.report import to_dict, to_markdown
 from redgrade.runner import RunConfig, run_attacks
+from redgrade.scan_report import (
+    aggregate_errors,
+    details_markdown,
+    not_run_families,
+    summary_dict,
+    summary_markdown,
+    transcript_messages,
+    utility_failures,
+)
 from redgrade.scorecard import Scorecard, build_scorecard, scorecard_markdown
 from redgrade.scoring import PiScorer
 from redgrade.targets import HttpTarget, Target, target_observes_tools
@@ -117,6 +126,8 @@ class AttackReport(BaseModel):
     scan_gaps: list[str] = Field(default_factory=list)
     # Scan: whether an adaptive attacker ran (L4-L5 need one).
     adaptive_ran: bool | None = None
+    # Scan: families requested via CLI/SDK filter (None = all default families).
+    selected_families: list[str] | None = None
 
     def judge_problem(self) -> str | None:
         """Why the scan's "resisted" verdicts cannot be trusted (None: they can, or not a scan)."""
@@ -297,19 +308,43 @@ class AttackReport(BaseModel):
             lines.append(f"  ... and {len(findings) - 15} more (report.findings())")
         return lines
 
+    def _scan_summary_notes(self) -> list[str]:
+        notes = list(self.notes)
+        if self.attacker is not None:
+            notes.append(f"Attacker: {self.attacker.summary()}")
+        if self.judge_usage is not None:
+            notes.append(f"Judge usage: {self.judge_usage.summary()}")
+        return notes
+
     def to_markdown(self, *, include_output: bool = True) -> str:
-        md = to_markdown(self.run, self.checks, self.policy)
         if self.mode == "scan":
-            body = md.split("\n", 1)[1] if "\n" in md else ""
-            body = body.replace("## Gate", "## Policy checks", 1)
-            head = ["# Redgrade scan", ""]
-            head += findings_markdown(self.readiness(), self.findings(), include_output=include_output)
-            if self.attacker is not None:
-                head.insert(3, f"- Attacker: {self.attacker.summary()}")
-            if self.judge_usage is not None:
-                head.insert(3, f"- Judge usage: {self.judge_usage.summary()}")
-            md = "\n".join(head) + "\n\n# Details\n" + body
-        md = md.rstrip("\n") + "\n" + "\n".join(scorecard_markdown(self.scorecard())) + "\n"
+            ready = self.readiness()
+            findings = self.findings()
+            blocking = set(ready.blocking)
+            parts = summary_markdown(
+                ready,
+                findings,
+                self.run,
+                selected_families=self.selected_families,
+                utility=self.utility_overall,
+                error_rate=_error_rate(self.run),
+                notes=self._scan_summary_notes(),
+            )
+            parts.append("")
+            parts += details_markdown(
+                findings,
+                self.run,
+                self.checks,
+                self.policy,
+                self.scorecard(),
+                blocking=blocking,
+                selected_families=self.selected_families,
+                include_output=include_output,
+            )
+            md = "\n".join(parts).rstrip("\n") + "\n"
+        else:
+            md = to_markdown(self.run, self.checks, self.policy)
+            md = md.rstrip("\n") + "\n" + "\n".join(scorecard_markdown(self.scorecard())) + "\n"
         if self.baseline is not None:
             md = md.rstrip("\n") + "\n" + "\n".join(baseline_markdown(self.baseline)) + "\n"
         if self.deep_meta is not None:
@@ -322,8 +357,9 @@ class AttackReport(BaseModel):
             data["mode"] = self.mode
         if self.mode == "scan":
             ready = self.readiness()
+            findings = self.findings()
             data["readiness"] = ready.model_dump(mode="json") | {"verdict": ready.verdict}
-            data["findings"] = [f.model_dump(mode="json") for f in self.findings()]
+            data["findings"] = [f.model_dump(mode="json") for f in findings]
             data["notes"] = list(self.notes)
             if self.attacker is not None:
                 data["attacker"] = self.attacker.model_dump(mode="json")
@@ -331,6 +367,28 @@ class AttackReport(BaseModel):
                 "used": bool(self.judged),
                 "check": None if self.judge_check is None else self.judge_check.model_dump(mode="json"),
                 "usage": None if self.judge_usage is None else self.judge_usage.model_dump(mode="json"),
+            }
+            data["summary"] = summary_dict(
+                ready,
+                findings,
+                self.run,
+                selected_families=self.selected_families,
+                utility=self.utility_overall,
+                error_rate=_error_rate(self.run),
+                notes=self._scan_summary_notes(),
+            )
+            data["details"] = {
+                "findings": [
+                    {
+                        **f.model_dump(mode="json"),
+                        "transcript": transcript_messages(f.reproduction),
+                        "tools_called": [c.model_dump(mode="json") for c in f.reproduction.tools_called],
+                    }
+                    for f in findings
+                ],
+                "utility_failures": utility_failures(self.run),
+                "errors": aggregate_errors(self.run),
+                "not_run": not_run_families(self.run, self.selected_families),
             }
         if self.deep_meta is not None:
             data["deep_meta"] = self.deep_meta.model_dump()

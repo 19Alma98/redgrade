@@ -631,6 +631,9 @@ def _finalize_scan_report(session: ScanSession) -> AttackReport:
             "tool_risks": dict(profile.tools) if profile is not None and profile.tools else None,
             "scan_gaps": session.gaps,
             "adaptive_ran": session.deep_meta is not None,
+            "selected_families": (
+                list(session.selection.families) if session.selection.families is not None else None
+            ),
         }
     )
     ready = report.readiness().ready

@@ -501,7 +501,12 @@ _LABEL: dict[str, str] = {
 }
 
 
-def compliance_markdown(report: ComplianceReport, *, heading: str = "##") -> list[str]:
+_EXECUTED_SKIP: frozenset[Status] = frozenset({"not_run", "not_covered", "out_of_scope"})
+
+
+def compliance_markdown(
+    report: ComplianceReport, *, heading: str = "##", executed_only: bool = False
+) -> list[str]:
     lines = [
         "",
         f"{heading} Compliance view",
@@ -511,13 +516,18 @@ def compliance_markdown(report: ComplianceReport, *, heading: str = "##") -> lis
         "execute; *not covered* = no redgrade attack maps to it.",
     ]
     for fw in report.frameworks:
-        counts = fw.counts()
+        controls = [c for c in fw.controls if not (executed_only and c.status in _EXECUTED_SKIP)]
+        if executed_only and not controls:
+            continue
+        counts: dict[str, int] = defaultdict(int)
+        for c in controls:
+            counts[c.status] += 1
         summary = ", ".join(f"{n} {_LABEL[s].strip('*')}" for s, n in counts.items())
         lines += ["", f"**{fw.name}** ({summary})", ""]
         if fw.note:
             lines += [f"_{fw.note}_", ""]
         lines += ["| control | status | ASR | evidence |", "|---|---|---|---|"]
-        for c in fw.controls:
+        for c in controls:
             asr = "n/a" if c.asr is None else f"{c.asr * 100:.0f}%"
             if c.vulnerable_attacks:
                 evidence = "broken by " + ", ".join(c.vulnerable_attacks[:4])

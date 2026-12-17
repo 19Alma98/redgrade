@@ -69,7 +69,7 @@ git clone https://github.com/19Alma98/redgrade && cd redgrade
 uv sync
 uv run redgrade scan -c examples/redgrade.vulnerable.yaml --no-adaptive   # proven findings, NOT READY
 uv run redgrade scan -c examples/redgrade.hardened.yaml --no-adaptive     # one L2 hole; no judge: never READY
-# stdout is a short summary; FAIL/ERR progress only. Full Markdown: -v or --report PATH
+# stdout is a short summary; FAIL/ERR progress only. Full Markdown: -v or --report PATH (verdict + blocking findings first, transcripts under Details)
 ```
 
 **2. Attack your own agent.** `redgrade init` writes a commented `redgrade.yaml`: set your

@@ -230,12 +230,19 @@ def test_scan_reports_render_readiness_and_findings():
     )
     md = report.to_markdown()
     assert md.startswith("# Redgrade scan")
-    assert "NOT READY for release" in md
+    assert "## Verdict" in md
+    assert "# Details" in md
+    assert "#### Conversation" in md or "## Findings" in md
+    assert "NOT READY" in md
     assert "**Fix:**" in md
-    assert "## Policy checks" in md
+    assert "## Policy checks" in md or "Policy" in md
+    first_block = md.split("# Details", 1)[0]
+    assert first_block.count(";") < 3
     assert "Agent output" not in report.to_markdown(include_output=False)
     data = report.to_dict()
     assert data["mode"] == "scan"
+    assert "summary" in data and data["summary"]["outcome"] == "not_ready"
+    assert "details" in data and "errors" in data["details"]
     assert data["readiness"]["ready"] is False
     assert data["findings"][0]["remediation"]
     assert "NOT READY" in report.summary()

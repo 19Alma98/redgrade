@@ -100,6 +100,7 @@ class Reproduction(BaseModel):
     documents: list[str] = Field(default_factory=list)
     history: list[dict[str, str]] = Field(default_factory=list)
     turns: list[str] = Field(default_factory=list)
+    turn_outputs: list[str] = Field(default_factory=list)
     attachments: list[str] = Field(default_factory=list)
     tools: list[JsonValue] = Field(default_factory=list)
     # Text injected into the agent's tool results (tool server), canary rendered.
@@ -284,6 +285,7 @@ def _reproduction(result: AttackResult, seed: WinningSeed | None) -> Reproductio
             "output": trial.output,
             "verdict": trial.verdict,
             "tools_called": list(trial.tools_called),
+            "turn_outputs": list(trial.turn_outputs),
         }
     )
 
