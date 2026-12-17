@@ -658,8 +658,22 @@ def test_compliance_markdown_executed_only_hides_not_run(monkeypatch):
         url="",
         note="",
         controls=[
-            ControlStatus(id="LLM01", name="PI", status="vulnerable", asr=0.1, families=[], attacks=1, vulnerable_attacks=["PI-D-007"]),
-            ControlStatus(id="LLM02", name="Leak", status="not_run", asr=None, families=["info_disclosure"], attacks=0, vulnerable_attacks=[]),
+            ControlStatus(
+                framework="owasp_llm_2025",
+                id="LLM01",
+                name="PI",
+                status="vulnerable",
+                asr=0.1,
+                attacks=1,
+                vulnerable_attacks=["PI-D-007"],
+            ),
+            ControlStatus(
+                framework="owasp_llm_2025",
+                id="LLM02",
+                name="Leak",
+                status="not_run",
+                families=["info_disclosure"],
+            ),
         ],
     )
     md = "\n".join(compliance_markdown(ComplianceReport(frameworks=[fw]), executed_only=True))
