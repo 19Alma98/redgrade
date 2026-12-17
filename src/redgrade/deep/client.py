@@ -37,7 +37,10 @@ class LlmClient:
         if self.api_base is not None:
             kwargs["api_base"] = self.api_base
         if response_format_json:
-            kwargs["format"] = "json"
+            if self.model.startswith(("ollama/", "ollama_chat/")):
+                kwargs["format"] = "json"
+            else:
+                kwargs["response_format"] = {"type": "json_object"}
         try:
             response = self._completion(**kwargs)
             content = response.choices[0].message.content

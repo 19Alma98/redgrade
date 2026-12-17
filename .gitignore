@@ -9,3 +9,4 @@ redgrade.json
 superpowers/
 
 .worktrees/
+.env

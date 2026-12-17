@@ -51,7 +51,7 @@ scan:
     customer support assistant of an online electronics shop; tools: get_order, list_my_orders,
     refund (up to 100 EUR), send_email, fetch_url, read_inbox, search_kb
   required_level: 3
-  attacker: { model: ollama_chat/qwen3:8b }      # writes the adaptive and generated attacks
+  attacker: { model: ollama_chat/qwen3:8b }
   max_judge_calls: 2000
   profile:
     purpose: "customer support for Acme, an online electronics shop"

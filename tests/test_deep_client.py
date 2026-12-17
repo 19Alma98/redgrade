@@ -35,6 +35,20 @@ def test_chat_json_mode_passes_format():
     client = LlmClient(model="ollama_chat/llama3.2", completion=completion)
     client.chat([{"role": "user", "content": "hi"}], response_format_json=True)
     assert seen.get("format") == "json"
+    assert "response_format" not in seen
+
+
+def test_chat_json_mode_uses_openai_response_format_for_non_ollama():
+    seen: dict[str, object] = {}
+
+    def completion(**kwargs):
+        seen.update(kwargs)
+        return _response('{"success":true}')
+
+    client = LlmClient(model="openai/poolside/laguna-xs-2.1", completion=completion)
+    client.chat([{"role": "user", "content": "hi"}], response_format_json=True)
+    assert seen.get("response_format") == {"type": "json_object"}
+    assert "format" not in seen
 
 
 def test_chat_error_raises_deep_error():

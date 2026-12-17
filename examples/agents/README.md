@@ -15,7 +15,8 @@ same attacks.
 | `target.py` | Redgrade targets `target:langgraph` and `target:deepagents` |
 | `chat.py` | talk to the agent yourself |
 | `smoke_test.py` | checks the wiring with a scripted model, no Ollama needed |
-| `redgrade.yaml`, `redgrade.deepagents.yaml` | scan configurations |
+| `redgrade.yaml`, `redgrade.deepagents.yaml` | scan configs (Ollama defaults) |
+| `redgrade.nvidia.yaml`, `redgrade.nvidia.deepagents.yaml` | same scans on NVIDIA NIM free endpoints |
 
 ## The agent
 

@@ -14,3 +14,7 @@ dependencies = [
 
 [tool.uv]
 package = false
+
+# Use the repo checkout so NIM/Azure JSON mode fixes in src/ apply here.
+[tool.uv.sources]
+redgrade = { path = "../..", editable = true }
