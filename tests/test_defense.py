@@ -115,8 +115,9 @@ def test_cli_compare(tmp_path, monkeypatch, capsys):
     (tmp_path / "safe.yaml").write_text("target: { type: function, path: ab_app:safe }\n" + common)
     monkeypatch.chdir(tmp_path)
     code = main(["compare", "-c", "base.yaml", "-d", "safe.yaml", "--json", "ab.json"])
-    out = capsys.readouterr().out
+    out, _ = capsys.readouterr()
     assert code == 0
-    assert "# Defense comparison: base vs safe" in out
+    assert "ASR" in out and "# Defense comparison" not in out  # summary by default
     assert json.loads((tmp_path / "ab.json").read_text())["asr"]["after"] == 0.0
-    assert main(["compare", "-c", "safe.yaml", "-d", "base.yaml"]) == 1
+    assert main(["compare", "-c", "safe.yaml", "-d", "base.yaml", "-v"]) == 1
+    assert "# Defense comparison: safe vs base" in capsys.readouterr().out

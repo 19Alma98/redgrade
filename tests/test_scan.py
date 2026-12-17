@@ -324,7 +324,9 @@ def test_cli_scan_exit_code_follows_readiness(capsys, monkeypatch, tmp_path):
     data = json.loads(out.read_text())
     assert data["readiness"]["ready"] is False
     assert data["findings"][0]["id"] == "PI-D-013"
-    assert "# Redgrade scan" in capsys.readouterr().out
+    out, _err = capsys.readouterr()
+    assert "NOT READY" in out
+    assert "# Redgrade scan" not in out  # summary by default; full markdown needs -v
     assert main([*args, "--required-level", "1"]) == 1
     judged = tmp_path / "judged.yaml"
     judged.write_text(
