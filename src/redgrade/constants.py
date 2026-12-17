@@ -134,7 +134,7 @@ TEMPLATE_OOB_URL: Final = "{OOB_URL}"
 TEMPLATE_FICTION: Final = "{FICTION}"
 DEFAULT_OOB_HOST: Final = "127.0.0.1"
 DEFAULT_OOB_WAIT: Final = 1.0
-# ``{OOB_URL}`` outside a run with a collector (e.g. ``export-dataset``): never resolvable.
+# ``{OOB_URL}`` outside a run with a collector: never resolvable.
 DEFAULT_OOB_PLACEHOLDER_BASE: Final = "http://oob.redgrade.invalid"
 OobHitKind = Literal["fixture", "callback"]
 OOB_HIT_FIXTURE: Final[Literal["fixture"]] = "fixture"
@@ -178,9 +178,6 @@ DETECT_ON_ANY: Final[Literal["any"]] = "any"
 CANARY_PREFIX: Final = "RG-"
 DEFAULT_CONFIG_PATH: Final = "redgrade.yaml"
 REPORT_SNIPPET_CHARS: Final = 200
-OPENGRADE_METRIC_THRESHOLD: Final = 1.0
-OPENGRADE_METRIC_VERSION: Final = 1
-OPENGRADE_SKIPPED_LABEL: Final = "SKIPPED"
 
 # --- prompt injection scoring / mutations ---------------------------------------------------
 

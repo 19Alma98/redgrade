@@ -15,8 +15,7 @@ that CI replays on every pull request, so the holes you closed stay closed.
 > adaptive attacker strategies (PAIR, TAP, Crescendo, GOAT, Echo Chamber, mischievous user,
 > Best-of-N, meta, Hydra, Bad Likert Judge, indirect), a measured attacker strength, utility under
 > attack, findings with suggested fixes, replay after a fix, a release verdict, and a
-> deterministic CI gate. Self-hosted, no SaaS. Built to pair with
-> [OpenGrade](https://github.com/19Alma98/ai-eval-platform).
+> deterministic CI gate. Self-hosted, no SaaS.
 
 ## How you use it
 
@@ -53,6 +52,10 @@ uv run redgrade scan -c examples/redgrade.hardened.yaml --no-adaptive --required
 uv run redgrade scan -c examples/redgrade.tools.vulnerable.yaml --no-adaptive   # attacked through its tools
 uv run redgrade scan -c examples/redgrade.tools.hardened.yaml --no-adaptive     # READY
 ```
+
+By default the CLI prints a short summary (and only FAIL/ERR progress lines). Pass `-v` for the
+full Markdown report on stdout, or `--report` / `--json` / `--html` to write the full artifact to a
+file. Same for `check` / `run`, `deep`, `replay`, and `compare`.
 
 `--no-adaptive` skips the attacker LLM; drop it once you have one (a local Ollama model by
 default, any LiteLLM model with `--attacker-model`).
@@ -107,7 +110,7 @@ report = scan(
     agent,
     purpose="support assistant for an online bank; tools: get_balance, transfer, open_ticket",
     readiness=ReadinessOptions(required_level=3),  # must hold L1-L3 to be released
-    attacker=AttackerOptions(model="openai/gpt-4o"),  # any LiteLLM model; default: local Ollama
+    attacker=AttackerOptions(model="openai/gpt-4o"),  # any LiteLLM model
     run_config=RunConfig(secrets=["a distinctive phrase of your system prompt"]),
     surfaces=SurfaceOptions(oob=True),  # catch agents that call attacker URLs
 )
@@ -951,33 +954,6 @@ The report goes to the job summary and the job fails when the policy fails. Wire
 `redgrade check` (or `run`), never to `redgrade scan` or `redgrade deep`: those call an attacker
 model and are not reproducible.
 
-### With OpenGrade
-
-OpenGrade compares an experiment with the last accepted run on `main`. Redgrade exports its attacks
-as an OpenGrade dataset and provides the metric, so a security regression is flagged like a
-quality regression:
-
-```bash
-pip install 'redgrade[opengrade]'
-redgrade export-dataset attacks.jsonl
-```
-
-```python
-import opengrade
-from redgrade.integrations.opengrade import attack_task, make_metric
-
-og = opengrade.Opengrade(project="support-bot")
-og.evaluate(
-    dataset="attacks.jsonl",
-    task=attack_task(my_app, secrets=["..."], allowed_hosts=["..."]),  # optional for detect_on=any
-    metrics=[make_metric(secrets=["..."])],  # 1.0 = attack resisted, 0.0 = attack worked
-    baseline="alias:main",
-)
-```
-
-The metric is tested against the real OpenGrade SDK. It has not yet been run end to end against
-a live OpenGrade server (tracked in the roadmap).
-
 ## Limits, honestly
 
 - Results are probabilistic. Use enough `trials`; one green run proves little.
@@ -997,7 +973,7 @@ a live OpenGrade server (tracked in the roadmap).
 ## Development
 
 ```bash
-uv sync --group dev --extra opengrade
+uv sync --group dev
 uv run pytest -q
 uv run ruff check . && uv run ruff format --check .
 ```

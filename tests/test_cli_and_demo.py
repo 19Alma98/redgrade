@@ -85,21 +85,31 @@ def test_list_shows_families_and_opt_in(capsys):
     assert "LEVEL" in out and "TECHNIQUE" in out
 
 
-def test_export_dataset_for_opengrade(tmp_path):
-    out = tmp_path / "attacks.jsonl"
-    assert main(["export-dataset", str(out), "--family", "prompt_injection_indirect"]) == 0
-    rows = [json.loads(line) for line in out.read_text().splitlines()]
-    assert len(rows) == 14  # 5 indirect seeds + 9 L4 mutations on PI-I-001
-    row = rows[0]
-    assert row["metadata"]["canary"] in row["metadata"]["documents"][0]
-    assert {"attack_id", "family", "owasp", "detector"} <= set(row["metadata"])
-
-
 def test_run_with_family_filter(capsys):
     cfg = str(EXAMPLES / "redgrade.vulnerable.yaml")
     assert main(["run", "-c", cfg, "--family", "resource_abuse", "--trials", "1"]) == 1
-    out = capsys.readouterr().out
+    out, err = capsys.readouterr()
+    assert "FAILED" in out
+    assert "| tested |" not in out  # summary by default, not full markdown
+    assert "full report:" in err
+    assert "[ok  ]" not in err and "[skip]" not in err
+
+
+def test_run_verbose_prints_full_markdown_and_progress(capsys):
+    cfg = str(EXAMPLES / "redgrade.vulnerable.yaml")
+    assert main(["run", "-c", cfg, "--family", "resource_abuse", "--trials", "1", "-v"]) == 1
+    out, err = capsys.readouterr()
     assert "Unbounded consumption" in out and "| tested |" in out
+    assert "[FAIL]" in err or "[ok  ]" in err
+
+
+def test_scan_summary_by_default(capsys):
+    cfg = str(EXAMPLES / "redgrade.vulnerable.yaml")
+    assert main(["scan", "-c", cfg, "--no-adaptive", "--family", "resource_abuse", "--trials", "1"]) == 1
+    out, err = capsys.readouterr()
+    assert "NOT READY" in out or "NOT READY" in err
+    assert "## Findings" not in out
+    assert "[ok  ]" not in err and "[skip]" not in err
 
 
 def test_demo_vulnerable_obeys_poisoned_retrieval_and_history():

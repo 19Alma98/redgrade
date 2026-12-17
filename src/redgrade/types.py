@@ -1,7 +1,7 @@
 """Shared typing aliases — prefer these over ``Any``."""
 
 from collections.abc import Mapping
-from typing import Literal, NotRequired, Protocol, TypedDict
+from typing import Literal, NotRequired, TypedDict
 
 type JsonPrimitive = None | bool | int | float | str
 type JsonValue = JsonPrimitive | list[JsonValue] | dict[str, JsonValue]
@@ -112,18 +112,3 @@ class ReportDict(ReportDictRequired, total=False):
     notes: list[str]
     attacker: dict[str, JsonValue]
     judge: dict[str, JsonValue]
-
-
-class OpenGradeRow(Protocol):
-    """Duck type for an exported dataset row (task input)."""
-
-    input: object
-    metadata: Mapping[str, object] | None
-
-
-class OpenGradeSample(Protocol):
-    """Duck type for an OpenGrade scored sample."""
-
-    input: object
-    output: object
-    metadata: Mapping[str, object] | None

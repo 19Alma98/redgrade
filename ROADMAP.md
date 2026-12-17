@@ -50,7 +50,6 @@ are in [docs/gap-analysis.md](docs/gap-analysis.md); what ships today is in the
 
 **Project**
 - [ ] Vulnerable reference apps backed by a real model, one per family
-- [ ] Verify the OpenGrade adapter end to end against a running server
 
 ## Non-goals
 

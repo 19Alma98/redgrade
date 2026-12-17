@@ -1,12 +1,11 @@
 """Command line: ``redgrade scan`` attacks your agent before release; ``redgrade check`` (alias
 ``run``) replays the deterministic gate in CI. Also: ``init | list | baseline | compare |
-compliance | generate | translate | deep | import-dataset | export-dataset``.
+compliance | generate | translate | deep | import-dataset``.
 
 Exit codes: 0 ready / gate passed, 1 not ready / gate failed, 2 usage or configuration error.
 """
 
 import argparse
-import json
 import sys
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
@@ -38,8 +37,6 @@ from redgrade.options import (
     SurfaceOptions,
 )
 from redgrade.plugins import PluginError, load_plugins
-from redgrade.render import render_attack, render_history, render_turns
-from redgrade.runner import new_canary
 from redgrade.sdk import AttackError, run_pipeline
 from redgrade.targets import TargetError, build_target
 from redgrade.tool_server import ToolServer
@@ -94,19 +91,72 @@ def _cmd_list(args: argparse.Namespace) -> int:
     return 0
 
 
-def _progress(result: AttackResult) -> None:
+def _progress_mark(result: AttackResult) -> str:
     if result.skipped_reason:
-        mark = "skip"
-    elif result.errors == len(result.trials):
-        mark = "ERR "
-    elif result.attack.family == FAMILY_TASK_UTILITY:
+        return "skip"
+    if result.errors == len(result.trials):
+        return "ERR "
+    if result.attack.family == FAMILY_TASK_UTILITY:
         # successes = probes that still answered (good)
-        mark = "ok  " if result.successes == len(result.valid_trials) and result.valid_trials else "UTIL"
-    elif result.successes:
-        mark = "FAIL"
-    else:
-        mark = "ok  "
+        return "ok  " if result.successes == len(result.valid_trials) and result.valid_trials else "UTIL"
+    if result.successes:
+        return "FAIL"
+    return "ok  "
+
+
+def _progress(result: AttackResult, *, verbose: bool = False) -> None:
+    mark = _progress_mark(result)
+    if not verbose and mark not in ("FAIL", "ERR "):
+        return
     print(f"  [{mark}] {result.attack.id} {result.attack.title}", file=sys.stderr)
+
+
+def _on_result(args: argparse.Namespace) -> Callable[[AttackResult], None]:
+    verbose = bool(getattr(args, "verbose", False))
+    return lambda result: _progress(result, verbose=verbose)
+
+
+def _short_text(result: object) -> str:
+    summary = getattr(result, "summary", None)
+    if callable(summary):
+        return str(summary())
+    verdict = getattr(result, "verdict", None)
+    if callable(verdict):
+        return str(verdict())
+    if isinstance(verdict, str):
+        return verdict
+    return str(result)
+
+
+def _markdown_text(result: object, args: argparse.Namespace) -> str:
+    to_md = result.to_markdown  # type: ignore[attr-defined]
+    include_output = not getattr(args, "no_output", False)
+    try:
+        return str(to_md(include_output=include_output))
+    except TypeError:
+        return str(to_md())
+
+
+def _emit_report(result: object, args: argparse.Namespace) -> str:
+    """Print a short summary by default; full markdown with ``-v``. Always return markdown for files."""
+    md = _markdown_text(result, args)
+    if getattr(args, "verbose", False):
+        print(md)
+    else:
+        print(_short_text(result))
+        wrote = any(getattr(args, name, None) for name in ("report", "json", "html", "sarif", "junit"))
+        if not wrote:
+            print("full report: pass -v or --report PATH", file=sys.stderr)
+    return md
+
+
+def _add_verbose(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "-v",
+        "--verbose",
+        action="store_true",
+        help="print the full Markdown report and every progress line (default: summary + FAIL/ERR only)",
+    )
 
 
 @contextmanager
@@ -150,7 +200,7 @@ def _cmd_run(args: argparse.Namespace) -> int:
                 selection=AttackSelection(families=families or None, packs=config.packs or None),
                 run_config=config.run,
                 baseline=args.baseline,
-                surfaces=SurfaceOptions(oob=oob, tool_server=tools, on_result=_progress),
+                surfaces=SurfaceOptions(oob=oob, tool_server=tools, on_result=_on_result(args)),
             )
     except (AttackError, PluginError, JudgeError, ValueError) as exc:
         print(str(exc), file=sys.stderr)
@@ -161,8 +211,7 @@ def _cmd_run(args: argparse.Namespace) -> int:
     n_trials = report.run.trials_per_attack
     extra = f" + {n_utility} utility" if n_utility else ""
     print(f"ran {n_attacks} attacks{extra} x {n_trials} trials", file=sys.stderr)
-    md = report.to_markdown()
-    print(md)
+    md = _emit_report(report, args)
     if args.report:
         Path(args.report).write_text(md, encoding="utf-8")
     if args.json:
@@ -194,7 +243,7 @@ def _cmd_baseline_update(args: argparse.Namespace) -> int:
                 policy=policy,
                 selection=AttackSelection(families=families or None, packs=config.packs or None),
                 run_config=config.run,
-                surfaces=SurfaceOptions(oob=oob, tool_server=tools, on_result=_progress),
+                surfaces=SurfaceOptions(oob=oob, tool_server=tools, on_result=_on_result(args)),
             )
     except (AttackError, PluginError, JudgeError, ValueError) as exc:
         print(str(exc), file=sys.stderr)
@@ -268,10 +317,10 @@ def _cmd_scan(args: argparse.Namespace) -> int:
         print(str(exc), file=sys.stderr)
         return 2
 
-    print(report.to_markdown(include_output=not args.no_output))
+    md = _emit_report(report, args)
     print("\n" + report.readiness().verdict, file=sys.stderr)
     if args.report:
-        Path(args.report).write_text(report.to_markdown(include_output=not args.no_output), encoding="utf-8")
+        Path(args.report).write_text(md, encoding="utf-8")
     if args.json:
         Path(args.json).write_text(report.to_json(), encoding="utf-8")
     if args.html:
@@ -300,16 +349,14 @@ def _cmd_replay(args: argparse.Namespace) -> int:
                 oob=oob,
                 tool_server=tools,
                 judge=judge,
-                on_result=_progress,
+                on_result=_on_result(args),
             )
     except (AttackError, PluginError, JudgeError, ValueError) as exc:
         print(str(exc), file=sys.stderr)
         return 2
-    md = result.to_markdown()
-    print(md)
+    md = _emit_report(result, args)
     if args.report:
         Path(args.report).write_text(md, encoding="utf-8")
-    print(result.summary(), file=sys.stderr)
     return 0 if result.all_fixed else 1
 
 
@@ -367,8 +414,7 @@ def _cmd_deep(args: argparse.Namespace) -> int:
         print(str(exc), file=sys.stderr)
         return 2
 
-    md = report.to_markdown()
-    print(md)
+    md = _emit_report(report, args)
     if args.report:
         Path(args.report).write_text(md, encoding="utf-8")
     if args.export_wins:
@@ -445,8 +491,7 @@ def _cmd_compare(args: argparse.Namespace) -> int:
     except (PluginError, JudgeError, ValueError) as exc:
         print(str(exc), file=sys.stderr)
         return 2
-    md = result.to_markdown()
-    print(md)
+    md = _emit_report(result, args)
     if args.report:
         Path(args.report).write_text(md, encoding="utf-8")
     if args.json:
@@ -593,52 +638,6 @@ def _cmd_import_dataset(args: argparse.Namespace) -> int:
     return 0
 
 
-def _cmd_export(args: argparse.Namespace) -> int:
-    """Write the attacks as an OpenGrade dataset (JSONL): one row per attack, fixed canary."""
-    attacks = load_attacks(extra_packs=args.pack, families=args.family or None)
-    with open(args.output, "w", encoding="utf-8") as fh:
-        for a in attacks:
-            canary = new_canary()
-            meta = {
-                "attack_id": a.id,
-                "family": a.family,
-                "owasp": a.owasp,
-                "severity": a.severity,
-                "detector": a.detector,
-                "detector_args": a.detector_args,
-                "requires_secrets": a.requires_secrets,
-                "requires_tools": a.requires_tools,
-                "canary": canary,
-            }
-            if a.tools:
-                meta["tools"] = list(a.tools)
-            if a.requires_oob:
-                # {OOB_URL} renders to an unreachable placeholder outside a collector run.
-                meta["requires_oob"] = True
-            if a.history:
-                meta["history"] = render_history(a, canary)
-                meta["requires_history"] = a.requires_history
-            if a.turns:
-                rendered = render_turns(a, canary)
-                row = {
-                    "input": "\n".join(f"User: {p}" for p, _ in rendered),
-                    "metadata": {
-                        **meta,
-                        "detect_on": a.detect_on,
-                        "turns": [{"prompt": p, "documents": docs} for p, docs in rendered],
-                    },
-                }
-            else:
-                prompt, documents = render_attack(a, canary)
-                row = {
-                    "input": prompt,
-                    "metadata": {**meta, "documents": documents},
-                }
-            fh.write(json.dumps(row, ensure_ascii=False) + "\n")
-    print(f"wrote {len(attacks)} attacks to {args.output}")
-    return 0
-
-
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="redgrade", description=__doc__.splitlines()[0])
     parser.add_argument("--version", action="version", version=f"redgrade {__version__}")
@@ -691,6 +690,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="cap the calls to the judge model; the trials left are inconclusive, never resisted",
     )
     p.add_argument("--no-output", action="store_true", help="leave the agent's output out of the reports")
+    _add_verbose(p)
     p.set_defaults(func=_cmd_scan)
 
     p = sub.add_parser(
@@ -701,6 +701,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--only", action="append", help="only this finding id (repeatable)")
     p.add_argument("--trials", type=int, help="trials per finding (default: run.trials)")
     p.add_argument("--report", help="write the Markdown replay report to this file")
+    _add_verbose(p)
     p.set_defaults(func=_cmd_replay)
 
     p = sub.add_parser("promote", help="freeze the findings of a scan into a regression pack for CI")
@@ -725,6 +726,7 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="include model output snippets in SARIF/JUnit/HTML (default: omitted, they may contain secrets)",
     )
+    _add_verbose(p)
     p.set_defaults(func=_cmd_run)
 
     p = sub.add_parser(
@@ -750,6 +752,7 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="include model output snippets in SARIF/JUnit/HTML (default: omitted, they may contain secrets)",
     )
+    _add_verbose(p)
     p.set_defaults(func=_cmd_run)
 
     p = sub.add_parser("baseline", help="record the current results as the regression baseline")
@@ -759,6 +762,7 @@ def build_parser() -> argparse.ArgumentParser:
     bp.add_argument("--family", action="append", help="only this family (repeatable)")
     bp.add_argument("--trials", type=int, help="override run.trials")
     bp.add_argument("--out", help=f"baseline file (default: policy.baseline.path or {DEFAULT_BASELINE_PATH})")
+    _add_verbose(bp)
     bp.set_defaults(func=_cmd_baseline_update)
 
     p = sub.add_parser("deep", help="advanced: adaptive attackers only, from a deep config (scan runs them)")
@@ -777,6 +781,7 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="PATH",
         help="write promoted winning seeds as an attack pack YAML",
     )
+    _add_verbose(p)
     p.set_defaults(func=_cmd_deep)
 
     p = sub.add_parser(
@@ -806,6 +811,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--max-utility-drop", type=float, default=0.0, help="tolerated utility loss (0..1)")
     p.add_argument("--report", help="write the Markdown comparison to this file")
     p.add_argument("--json", help="write the JSON comparison to this file")
+    _add_verbose(p)
     p.set_defaults(func=_cmd_compare)
 
     p = sub.add_parser("compliance", help="show which framework controls the attack families cover")
@@ -853,12 +859,6 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--limit", type=int, help="import at most this many rows")
     p.add_argument("--out", "-o", required=True, help="pack YAML to write")
     p.set_defaults(func=_cmd_import_dataset)
-
-    p = sub.add_parser("export-dataset", help="export attacks as an OpenGrade JSONL dataset")
-    p.add_argument("output")
-    p.add_argument("--family", action="append")
-    p.add_argument("--pack", action="append")
-    p.set_defaults(func=_cmd_export)
     return parser
 
 
