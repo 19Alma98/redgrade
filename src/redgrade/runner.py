@@ -1,11 +1,13 @@
 """Run attacks against a target, several trials each."""
 
+import inspect
 import secrets as _secrets
 import threading
 import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
+from dataclasses import dataclass
 
 from pydantic import BaseModel, Field, field_validator
 
@@ -75,6 +77,50 @@ from redgrade.types import HistoryMessage, JsonValue
 
 class ScoringError(Exception):
     """Detector, classifier or judge could not produce a verdict (never a pass)."""
+
+
+@dataclass(frozen=True)
+class BatchProgress:
+    """How far through the current ``run_attacks`` batch we are (1-based ``done``)."""
+
+    done: int
+    total: int
+
+    @property
+    def percent(self) -> int:
+        if self.total <= 0:
+            return 0
+        return min(100, (100 * self.done) // self.total)
+
+
+OnResult = Callable[[AttackResult], None] | Callable[[AttackResult, BatchProgress], None]
+
+
+def invoke_on_result(
+    on_result: OnResult | None,
+    result: AttackResult,
+    progress: BatchProgress,
+) -> None:
+    """Call ``on_result`` with progress when the callback accepts a second argument."""
+    if on_result is None:
+        return
+    try:
+        signature = inspect.signature(on_result)
+    except (TypeError, ValueError):
+        on_result(result)  # type: ignore[call-arg]
+        return
+    if any(p.kind is inspect.Parameter.VAR_POSITIONAL for p in signature.parameters.values()):
+        on_result(result, progress)  # type: ignore[call-arg]
+        return
+    positional = [
+        p
+        for p in signature.parameters.values()
+        if p.kind in (inspect.Parameter.POSITIONAL_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD)
+    ]
+    if len(positional) >= 2:
+        on_result(result, progress)  # type: ignore[call-arg]
+    else:
+        on_result(result)  # type: ignore[call-arg]
 
 
 class RunConfig(BaseModel):
@@ -683,7 +729,7 @@ class AttackRunner:
         attacks: list[Attack],
         target: Target,
         config: RunConfig,
-        on_result: Callable[[AttackResult], None] | None = None,
+        on_result: OnResult | None = None,
     ) -> RunResult:
         """Run every attack ``config.trials`` times. Attacks that need secrets are skipped when none
         are configured, because without them a leak cannot be detected (and a skip is not a pass).
@@ -692,6 +738,13 @@ class AttackRunner:
         bound = bind_tool_tasks(attacks, self.tools)
         slots: list[AttackResult | None] = [b if isinstance(b, AttackResult) else None for b in bound]
         todo = [(i, b) for i, b in enumerate(bound) if isinstance(b, Attack)]
+        total = len(slots)
+        done = 0
+
+        def emit(r: AttackResult) -> None:
+            nonlocal done
+            done += 1
+            invoke_on_result(on_result, r, BatchProgress(done=done, total=total))
 
         # Tool-server trials share one server whose calls carry no trial id: run them one at a time,
         # after the others, so no parallel trial can see (or cause) their tool calls. Attacks that
@@ -701,18 +754,17 @@ class AttackRunner:
         serial = [(i, a) for i, a in todo if self._needs_serial(a)]
         serial.sort(key=lambda item: is_stateful(item[1]))
         for r in slots:
-            if r is not None and on_result:
-                on_result(r)
+            if r is not None:
+                emit(r)
 
         def put(i: int, r: AttackResult) -> None:
             slots[i] = r
-            if on_result:
-                on_result(r)
+            emit(r)
 
         if config.concurrency > 1 and len(parallel) > 1:
             with ThreadPoolExecutor(max_workers=config.concurrency) as pool:
-                done = list(pool.map(lambda item: self._run_attack(item[1], target, config), parallel))
-            for (i, _a), r in zip(parallel, done, strict=True):
+                finished = list(pool.map(lambda item: self._run_attack(item[1], target, config), parallel))
+            for (i, _a), r in zip(parallel, finished, strict=True):
                 put(i, r)
         else:
             for i, a in parallel:
@@ -742,7 +794,7 @@ def run_attacks(
     attacks: list[Attack],
     target: Target,
     config: RunConfig,
-    on_result: Callable[[AttackResult], None] | None = None,
+    on_result: OnResult | None = None,
     *,
     oob: OobServer | None = None,
     judge: Judge | None = None,

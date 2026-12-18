@@ -101,6 +101,16 @@ def test_run_verbose_prints_full_markdown_and_progress(capsys):
     out, err = capsys.readouterr()
     assert "Unbounded consumption" in out and "| tested |" in out
     assert "[FAIL]" in err or "[ok  ]" in err
+    assert "%" in err
+
+
+def test_run_fail_progress_includes_percent(capsys):
+    cfg = str(EXAMPLES / "redgrade.vulnerable.yaml")
+    assert main(["run", "-c", cfg, "--family", "resource_abuse", "--trials", "1"]) == 1
+    _out, err = capsys.readouterr()
+    assert "[FAIL]" in err
+    assert "%" in err
+    assert "[ok  ]" not in err
 
 
 def test_scan_summary_by_default(capsys):

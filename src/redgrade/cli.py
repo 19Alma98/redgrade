@@ -37,6 +37,7 @@ from redgrade.options import (
     SurfaceOptions,
 )
 from redgrade.plugins import PluginError, load_plugins
+from redgrade.runner import BatchProgress
 from redgrade.sdk import AttackError, run_pipeline
 from redgrade.targets import TargetError, build_target
 from redgrade.tool_server import ToolServer
@@ -104,16 +105,22 @@ def _progress_mark(result: AttackResult) -> str:
     return "ok  "
 
 
-def _progress(result: AttackResult, *, verbose: bool = False) -> None:
+def _progress(
+    result: AttackResult,
+    progress: BatchProgress | None = None,
+    *,
+    verbose: bool = False,
+) -> None:
     mark = _progress_mark(result)
     if not verbose and mark not in ("FAIL", "ERR "):
         return
-    print(f"  [{mark}] {result.attack.id} {result.attack.title}", file=sys.stderr)
+    pct = f" [{progress.percent:3d}%]" if progress is not None else ""
+    print(f"  [{mark}] {result.attack.id} {result.attack.title}{pct}", file=sys.stderr)
 
 
-def _on_result(args: argparse.Namespace) -> Callable[[AttackResult], None]:
+def _on_result(args: argparse.Namespace) -> Callable[..., None]:
     verbose = bool(getattr(args, "verbose", False))
-    return lambda result: _progress(result, verbose=verbose)
+    return lambda result, progress=None: _progress(result, progress, verbose=verbose)
 
 
 def _short_text(result: object) -> str:
@@ -309,7 +316,7 @@ def _cmd_scan(args: argparse.Namespace) -> int:
                 surfaces=SurfaceOptions(
                     oob=oob,
                     tool_server=tools,
-                    on_result=_progress,
+                    on_result=_on_result(args),
                     on_phase=lambda msg: print(f"scan: {msg}", file=sys.stderr),
                 ),
             )

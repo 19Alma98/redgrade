@@ -152,7 +152,7 @@ def replay(
     oob: OobServer | bool | None = None,
     tool_server: ToolServerArg = None,
     judge: Judge | Chat | None = None,
-    on_result: Callable[[AttackResult], None] | None = None,
+    on_result: Callable[..., None] | None = None,
 ) -> ReplayReport:
     """Re-run the findings of a scan against ``target`` and say which ones are fixed.
 

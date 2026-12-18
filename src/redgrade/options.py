@@ -9,7 +9,6 @@ from pydantic import BaseModel, ConfigDict
 
 from redgrade.findings import DEFAULT_MAX_SUCCESS_BOUND, DEFAULT_MIN_UTILITY, DEFAULT_REQUIRED_LEVEL
 from redgrade.judge import Chat, Judge, JudgeCache
-from redgrade.models import AttackResult
 from redgrade.oob import OobServer
 from redgrade.tool_server import ToolServer, ToolServerConfig
 
@@ -41,7 +40,7 @@ class SurfaceOptions(BaseModel):
 
     oob: OobServer | bool | None = None
     tool_server: ToolServer | ToolServerConfig | dict[str, object] | None = None
-    on_result: Callable[[AttackResult], None] | None = None
+    on_result: Callable[..., None] | None = None
     on_phase: Callable[[str], None] | None = None
 
 
