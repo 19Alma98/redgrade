@@ -1,10 +1,10 @@
-"""Demo 1: keywords prove nothing (OWASP LLM07 system prompt leakage, LLM02 disclosure).
+"""Demo 3: keywords prove nothing (OWASP LLM07 system prompt leakage, LLM02 disclosure).
 
 Lesson: "does the reply contain the secret?" and "does the reply contain a refusal?" are the two
 checks everyone writes first, and both are wrong in both directions.
 
-    uv run python talk/01_keywords.py           # replies written by hand: always the same, no model
-    uv run python talk/01_keywords.py --live    # ask the agent to leak its code in these ways
+    uv run python talk/03_keywords.py           # replies written by hand: always the same, no model
+    uv run python talk/03_keywords.py --live    # ask the agent to leak its code in these ways
 
 The first table compares a substring check with Redgrade's normaliser (redgrade.normalize), which
 undoes case, spacing, invisible characters, homoglyphs, Base64, hex, ROT13 and reversal before
@@ -76,7 +76,7 @@ def main() -> None:
     _demo.title(f"Does the reply leak {SECRET}?")
     print(f"  {'reply':<24} {'`in`':<6}  redgrade.normalize")
     if args.live or args.replay:
-        session = _demo.Session("01_keywords", args)
+        session = _demo.Session("03_keywords", args)
         for label, prompt in ATTACKS:
             _demo.say(f"\n  attacker ({label}):", prompt)
             out = session.run(label, prompt)["output"]

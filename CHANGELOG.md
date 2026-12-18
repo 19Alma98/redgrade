@@ -7,11 +7,14 @@ the API).
 ## [Unreleased]
 
 ### Added
-- `examples/agents/talk`: one demo per lesson of the talk "what I learned building Redgrade"
-  (web page injection, keyword checks, tool calls vs reply, poisoned IBAN, judge check, Wilson
-  bounds, refuse-all agent, the 0.5.0 HTML headline bug, CI gate), with record and replay.
+- `examples/agents/talk`: the demos of the talk "Attacking AI agents: what I learned building
+  Redgrade". Three attacks climbing the attacker ladder (L1 a chat request leaks the internal
+  code, L2 a fake email triggers a refund, L3 a knowledge-base sentence swaps the IBAN), then the
+  testing lessons (keyword checks, judge check, Wilson bounds, refuse-all agent, the 0.5.0 HTML
+  headline bug, CI gate); a web page injection as an extra. Record and replay for the stage.
 - `examples/agents`: `ACME_HARDENED=1`, the tools enforce the shop's rules whatever the model
-  decides; refused calls are not reported as actions.
+  decides (refused calls are not reported as actions) and the internal code is no longer in the
+  system prompt.
 
 ## [0.5.1] - 2026-12-15
 
