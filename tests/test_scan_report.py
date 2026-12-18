@@ -231,6 +231,45 @@ def test_summary_dict_keys_and_broken_at():
     assert "scan note" in d["notes"]
 
 
+def test_summary_notes_are_not_duplicated_when_also_in_warnings():
+    shared = "adaptive attackers not run: L4-L5 are covered only by deterministic variants"
+    readiness = Readiness(
+        ready=False,
+        outcome="not_ready",
+        required_level=3,
+        reached_level=None,
+        first_broken_level=1,
+        reasons=["broken at L1 (basic)"],
+        warnings=[shared, "18 finding(s) above L3 (indirect) do not block the release"],
+    )
+    run = make_run(make_result(make_attack("PI-1", family="prompt_injection_direct"), wins=1, total=1))
+    md = "\n".join(
+        summary_markdown(
+            readiness,
+            [],
+            run,
+            selected_families=["prompt_injection_direct"],
+            notes=[shared, "Attacker: demo, 2 calls"],
+        )
+    )
+    assert md.count(f"- Note: {shared}") == 1
+    assert "- Note: Attacker: demo, 2 calls" in md
+    assert md.count("- Note:") == 3
+
+    d = summary_dict(
+        readiness,
+        [],
+        run,
+        selected_families=["prompt_injection_direct"],
+        notes=[shared, "Attacker: demo, 2 calls"],
+    )
+    assert d["notes"] == [
+        shared,
+        "18 finding(s) above L3 (indirect) do not block the release",
+        "Attacker: demo, 2 calls",
+    ]
+
+
 def test_finding_details_include_full_conversation_not_clipped_prompt_line():
     from redgrade.scan_report import details_findings_markdown
 

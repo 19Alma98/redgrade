@@ -51,6 +51,17 @@ def verdict_title(readiness: Readiness) -> str:
     return f"NOT READY for release at {required}"
 
 
+def _merge_notes(warnings: list[str], notes: list[str] | None) -> list[str]:
+    """Warnings first, then extra notes not already listed (scan notes live in both places)."""
+    merged = list(warnings)
+    seen = set(warnings)
+    for note in notes or []:
+        if note not in seen:
+            merged.append(note)
+            seen.add(note)
+    return merged
+
+
 def _blocking_findings_markdown(readiness: Readiness, findings: list[Finding]) -> list[str]:
     if not readiness.blocking:
         return []
@@ -84,9 +95,7 @@ def summary_markdown(
     lines = ["# Redgrade scan", "", "## Verdict", "", f"**{title}**"]
     for reason in readiness.reasons:
         lines.append(f"- {reason}")
-    for w in readiness.warnings:
-        lines.append(f"- Note: {w}")
-    for note in notes or []:
+    for note in _merge_notes(readiness.warnings, notes):
         lines.append(f"- Note: {note}")
 
     lines += [
@@ -117,7 +126,7 @@ def summary_dict(
     error_rate: float | None = None,
     notes: list[str] | None = None,
 ) -> dict[str, Any]:
-    merged_notes = list(notes or []) + list(readiness.warnings)
+    merged_notes = _merge_notes(readiness.warnings, notes)
     out: dict[str, Any] = {
         "outcome": readiness.outcome,
         "verdict_short": verdict_title(readiness),

@@ -309,7 +309,7 @@ class AttackReport(BaseModel):
         return lines
 
     def _scan_summary_notes(self) -> list[str]:
-        notes = list(self.notes)
+        notes: list[str] = []
         if self.attacker is not None:
             notes.append(f"Attacker: {self.attacker.summary()}")
         if self.judge_usage is not None:
