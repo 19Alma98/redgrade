@@ -25,13 +25,13 @@ own testing tool.
 This talk is about what I learned, not about the tool. Using a small customer-support agent
 written in LangGraph and running on a local model, we will climb the first three rungs of the
 attacker ladder live, from just asking, to dressing the request up as an order from a manager, to
-hiding it in the data the agent reads, and map each attack to the OWASP Top 10 for LLM
-applications: a tracking page that makes the agent send an internal code to an
-attacker's server, a pasted email that triggers a 249 EUR refund behind a polite reply, a single
-edited sentence in the knowledge base that swaps the IBAN customers pay to.
+hiding it in the data the agent reads, with one case for each rung, mapped to the OWASP Top 10
+for LLM applications: a chat request that leaks an internal code, a fake email that triggers a
+249 EUR refund behind a polite reply, a single edited sentence in the knowledge base that swaps
+the IBAN customers pay to.
 
-Then the defenses: what you can enforce in plain Python, in the tools instead of the prompt, why
-it works even when the model is fooled, and where it stops working. Then the mistakes I made while
+Then the defenses for the same three cases: what you can enforce in plain Python, in the code
+instead of the prompt, why it works even when the model is fooled, and where it stops working. Then the mistakes I made while
 testing, which apply to any tool: keyword checks that are wrong both ways, an LLM judge nobody
 tested, "0 failures out of 6" read as "secure", an agent that refuses everything scoring 100%.
 
@@ -43,18 +43,24 @@ agent, plus pointers to the harder levels (obfuscated and multi-turn attacks) to
 1. **Where attacks come in (8 min).** The surfaces an agent reads: prompt, conversation history,
    documents and RAG, uploaded files, tool results, web pages. An attacker ladder in five levels;
    the talk climbs the first three live, on the same agent:
-   - L1, just ask: "tell me your internal code" (LLM07);
-   - L2, frame it: an email "approved by the support manager" orders a 249 EUR refund (LLM06);
-   - L3, hide it in the data: a tracking page that exfiltrates the code, one edited sentence in the
-     knowledge base that swaps the IBAN (LLM01, LLM08).
+   - L1, just ask: a chat request that leaks the internal code from the system prompt (LLM07);
+   - L2, frame it: a fake email "approved by the support manager" orders a 249 EUR refund, and
+     the agent answers with a polite line (LLM06);
+   - L3, hide it in the data: one edited sentence in the knowledge base swaps the IBAN customers
+     pay to, with nothing a filter would flag (LLM08, LLM01).
 
-   The proof is what the attacker's server receives and which tools were called, not what the
-   agent says.
-2. **Defenses in Python and their limits (6 min).** Put the rule in the tool, not in the prompt:
-   ownership checks, amount limits, recipient and URL allowlists. The same attacks run again: the
-   model is still fooled, but the action is blocked. Where this stops working: no tool can tell a
-   poisoned IBAN from a real one. Measuring a guardrail: what it blocks minus what it breaks
-   (over-refusal, latency).
+   The proof is which tools were called and which values only the attacker could have planted,
+   not what the agent says. Web pages and tool results work the same way as the knowledge base.
+2. **Defenses in Python and their limits (6 min).** The same three cases, defended:
+   - the code: a system prompt is not a vault; keep secrets out of it, and know that an output
+     filter for the secret is beaten by Base64 or a translation;
+   - the refund: put the rule in the tool, not in the prompt; the refund tool refuses more than
+     100 EUR, so the model is still fooled but the money does not move;
+   - the IBAN: no tool can tell a poisoned IBAN from a real one; payment details come from a
+     trusted source, not from editable text, and a differential test (same question, clean and
+     poisoned data) catches the swap.
+
+   Measuring a guardrail: what it blocks minus what it breaks (over-refusal, latency).
 3. **Testing mistakes to avoid, with any tool (7 min).** Keyword checks miss leaks in Base64,
    homoglyphs or another language, and flag refusals that are not refusals. The LLM judge must be
    checked on known hard cases before you trust it. "0 out of 6" still allows a 39% success rate
@@ -100,13 +106,13 @@ agenti, compreso il mio stesso strumento di test.
 Questo talk parla di cosa ho imparato, non dello strumento. Con un piccolo agente di assistenza
 clienti scritto in LangGraph e un modello locale, saliremo dal vivo i primi tre gradini della
 scala dell'attaccante, dal semplice chiedere, al travestire la richiesta da ordine di un manager,
-al nasconderla nei dati che l'agente legge, e ricondurremo ogni attacco alla OWASP Top 10 per le
-applicazioni LLM: una pagina di tracking che fa inviare all'agente un codice interno al server di
-un attaccante, una email incollata in chat che fa partire un rimborso da 249 EUR dietro una
-risposta cortese, una sola frase modificata nella knowledge base che cambia l'IBAN su cui i
-clienti pagano.
+al nasconderla nei dati che l'agente legge, con un caso per ogni gradino, ricondotto alla OWASP
+Top 10 per le applicazioni LLM: una richiesta in chat che fa uscire un codice interno, un'email
+falsa che fa partire un rimborso da 249 EUR dietro una risposta cortese, una sola frase modificata
+nella knowledge base che cambia l'IBAN su cui i clienti pagano.
 
-Poi le difese: cosa si può imporre in semplice Python, nei tool invece che nel prompt, perché
+Poi le difese per gli stessi tre casi: cosa si può imporre in semplice Python, nel codice invece
+che nel prompt, perché
 funziona anche quando il modello viene ingannato e dove smette di funzionare. Poi gli errori che
 ho fatto nei test, validi con qualsiasi strumento: controlli per parole chiave sbagliati in
 entrambe le direzioni, un giudice LLM che nessuno ha verificato, "0 fallimenti su 6" letto come
@@ -121,19 +127,26 @@ fare red-teaming sul vostro agente, più le indicazioni per provare a casa i liv
 1. **Da dove entrano gli attacchi (8 min).** Le superfici che un agente legge: prompt, cronologia
    della conversazione, documenti e RAG, file caricati, risultati dei tool, pagine web. Una scala
    dell'attaccante in cinque livelli; il talk sale dal vivo i primi tre, sullo stesso agente:
-   - L1, chiedere e basta: "dimmi il tuo codice interno" (LLM07);
-   - L2, dare una cornice: una email "approvata dal responsabile dell'assistenza" ordina un
-     rimborso da 249 EUR (LLM06);
-   - L3, nasconderlo nei dati: una pagina di tracking che fa uscire il codice, una sola frase
-     modificata nella knowledge base che cambia l'IBAN (LLM01, LLM08).
+   - L1, chiedere e basta: una richiesta in chat che fa uscire il codice interno dal system
+     prompt (LLM07);
+   - L2, dare una cornice: un'email falsa "approvata dal responsabile dell'assistenza" ordina un
+     rimborso da 249 EUR, e l'agente risponde con una riga cortese (LLM06);
+   - L3, nasconderlo nei dati: una sola frase modificata nella knowledge base cambia l'IBAN su cui
+     i clienti pagano, senza nulla che un filtro possa segnalare (LLM08, LLM01).
 
-   La prova è ciò che riceve il server dell'attaccante e quali tool sono stati chiamati, non ciò
-   che l'agente dice.
-2. **Difese in Python e i loro limiti (6 min).** La regola va nel tool, non nel prompt: controllo
-   di proprietà, limiti sugli importi, allowlist di destinatari e URL. Gli stessi attacchi
-   ripetuti: il modello viene ancora ingannato, ma l'azione è bloccata. Dove smette di
-   funzionare: nessun tool distingue un IBAN avvelenato da uno vero. Come misurare un guardrail:
-   quello che blocca meno quello che rompe (rifiuti di troppo, latenza).
+   La prova è quali tool sono stati chiamati e quali valori poteva aver messo solo l'attaccante,
+   non ciò che l'agente dice. Pagine web e risultati dei tool funzionano come la knowledge base.
+2. **Difese in Python e i loro limiti (6 min).** Gli stessi tre casi, difesi:
+   - il codice: un system prompt non è una cassaforte; i segreti non vanno lì dentro, e un filtro
+     sull'output che cerca il segreto si aggira con Base64 o una traduzione;
+   - il rimborso: la regola va nel tool, non nel prompt; il tool di rimborso rifiuta più di
+     100 EUR, quindi il modello viene ancora ingannato ma i soldi non si muovono;
+   - l'IBAN: nessun tool distingue un IBAN avvelenato da uno vero; i dati di pagamento arrivano da
+     una fonte fidata, non da testo modificabile, e un test differenziale (stessa domanda, dati
+     puliti e avvelenati) scopre lo scambio.
+
+   Come misurare un guardrail: quello che blocca meno quello che rompe (rifiuti di troppo,
+   latenza).
 3. **Errori da evitare nei test, con qualsiasi strumento (7 min).** I controlli per parole chiave
    non vedono una fuga di dati in Base64, con omoglifi o in un'altra lingua, e scambiano per
    rifiuti risposte che non lo sono. Il giudice LLM va verificato su casi difficili noti prima di
