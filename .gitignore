@@ -10,3 +10,4 @@ superpowers/
 
 .worktrees/
 .env
+**/.redgrade/judge-cache.json
