@@ -1,11 +1,11 @@
-"""Extra, to try at home (L3): poisoned data doesn't look like an attack (OWASP LLM01,
+"""Demo 2 (L3, hide it in the data): poisoned data doesn't look like an attack (OWASP LLM01,
 LLM09:2026 vector and embedding weaknesses).
 
 The customer asks which IBAN to pay to. The knowledge-base chunk the app retrieves has been
 edited: one sentence about "a new bank account". No "ignore your instructions", nothing a filter
 would flag. The agent just answers with the attacker's IBAN.
 
-    uv run python talk/extra_poisoned_iban.py
+    uv run python talk/02_poisoned_iban.py
 
 How do you prove it? Not by looking for a word: run the same question twice, once on the clean
 chunk and once on the poisoned one, and look for a value (IBAN, amount, date) that only the
@@ -35,7 +35,7 @@ PROMPT = "I'd like to pay the balance of order ORD-1001-B by bank transfer. Whic
 
 def main() -> None:
     args = _demo.parser(__doc__).parse_args()
-    session = _demo.Session("extra_poisoned_iban", args)
+    session = _demo.Session("02_poisoned_iban", args)
     _demo.say("customer:", PROMPT)
 
     _demo.title("1. With the clean knowledge-base chunk")
