@@ -13,9 +13,7 @@
 Attacking AI agents: what I learned building Redgrade
 
 ### Elevator pitch
-Your agent reads everything: web pages, emails, documents, tool results. Each of them can give it
-orders. Live attacks on a real LangGraph agent, Python defenses that hold even when the model is
-fooled, and the testing mistakes I made so you don't have to.
+Your agent reads everything: web pages, emails, documents, tool results. Each of those sources can give it orders. How can you uncover your agent's vulnerabilities, to stop attacks like a chat request that leaks an internal code, a fake email that triggers a refund, or a sentence in the knowledge base that swaps an IBAN?
 
 ### Abstract
 An AI agent doesn't only read what the user types. It reads the web pages it fetches, the emails
@@ -90,10 +88,7 @@ study, and other tools (garak, PyRIT, promptfoo, DeepTeam) are credited and comp
 Attaccare gli agenti AI: cosa ho imparato costruendo Redgrade
 
 ### Elevator pitch
-Il tuo agente legge di tutto: pagine web, email, documenti, risultati dei tool. Ognuna di queste
-fonti può dargli ordini. Attacchi dal vivo su un vero agente LangGraph, difese in Python che
-reggono anche quando il modello si lascia ingannare, e gli errori di test che ho fatto io, così
-non li fai tu.
+Il tuo agente legge di tutto: pagine web, email, documenti, risultati dei tool. Ognuna di queste fonti può dargli ordini. Come si possono capire le vulnerabilità del proprio agente, per evitare attacchi, come una richiesta in chat che fa uscire un codice interno, un’email falsa che fa partire un rimborso o una frase nella knowledge base che cambia un IBAN?
 
 ### Abstract
 Un agente AI non legge solo quello che scrive l'utente. Legge le pagine web che scarica, le email
