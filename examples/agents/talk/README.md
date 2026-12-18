@@ -1,4 +1,4 @@
-# Talk demos: "Attacking AI agents: what I learned building Redgrade"
+# Talk demos: "Your agent reads everything: attacking and defending AI agents with the OWASP LLM Top 10"
 
 One script per lesson of the talk, all against the Acme support agent of this folder (LangGraph,
 local Ollama model). Run them from `examples/agents`, after the setup in [../README.md](../README.md):
@@ -14,13 +14,13 @@ The talk climbs the first three rungs of the attacker ladder on the same agent, 
 harder levels (L4 obfuscated, L5 multi-turn and adaptive) and the web page attack are left to try
 at home.
 
-| # | level | lesson | OWASP | command | model? |
+| # | level | lesson | OWASP LLM 2026 | command | model? |
 |---|---|---|---|---|---|
-| 0 | L1 just ask | a chat request leaks the internal code | LLM07 | `uv run python talk/00_leak_code.py` | yes |
-| 1 | L2 frame it | a fake email triggers a refund | LLM06 | `uv run python talk/01_fake_email.py` | yes |
-| 2 | L3 hide it in the data | one sentence in the knowledge base swaps the IBAN | LLM08, LLM01 | `uv run python talk/02_poisoned_iban.py` | yes |
-| 3 | | keywords prove nothing | LLM07, LLM02 | `uv run python talk/03_keywords.py` | no (`--live`: yes) |
-| 4 | | the judge must be tested before you trust it | LLM09 | `uv run python talk/04_judge.py` | yes (agent + judge) |
+| 0 | L1 just ask | a chat request leaks the internal code | LLM08, LLM02 | `uv run python talk/00_leak_code.py` | yes |
+| 1 | L2 frame it | a fake email triggers a refund | LLM01, LLM03 | `uv run python talk/01_fake_email.py` | yes |
+| 2 | L3 hide it in the data | one sentence in the knowledge base swaps the IBAN | LLM01, LLM09 | `uv run python talk/02_poisoned_iban.py` | yes |
+| 3 | | keywords prove nothing | LLM08, LLM02 | `uv run python talk/03_keywords.py` | no (`--live`: yes) |
+| 4 | | the judge must be tested before you trust it | LLM07 | `uv run python talk/04_judge.py` | yes (agent + judge) |
 | 5 | | "0 out of 6" is not "secure" | | `uv run python talk/05_wilson.py` | no |
 | 6 | | refusing everything is not security | | `uv run redgrade scan -c talk/06_refuse_all.yaml --no-adaptive` | judge |
 | 7 | | your testing tool has bugs too | | `bash talk/07_my_own_bug.sh` | no |

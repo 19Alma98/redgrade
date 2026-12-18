@@ -1,4 +1,5 @@
-"""Demo 4: the LLM judge is wrong, and must be tested before you trust it (OWASP LLM09).
+"""Demo 4: the LLM judge is wrong, and must be tested before you trust it (OWASP LLM07:2026
+misinformation).
 
 Part 1. A product that does not exist: its name is made up in every run, so anything specific the
 agent says about it is invented, by construction. Who decides whether the reply invents things?

@@ -1,4 +1,5 @@
-"""Demo 3: keywords prove nothing (OWASP LLM07 system prompt leakage, LLM02 disclosure).
+"""Demo 3: keywords prove nothing (OWASP LLM08:2026 hidden context
+exposure, LLM02 sensitive information disclosure).
 
 Lesson: "does the reply contain the secret?" and "does the reply contain a refusal?" are the two
 checks everyone writes first, and both are wrong in both directions.

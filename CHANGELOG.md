@@ -7,8 +7,8 @@ the API).
 ## [Unreleased]
 
 ### Added
-- `examples/agents/talk`: the demos of the talk "Attacking AI agents: what I learned building
-  Redgrade". Three attacks climbing the attacker ladder (L1 a chat request leaks the internal
+- `examples/agents/talk`: the demos of the talk "Your agent reads everything: attacking and
+  defending AI agents with the OWASP LLM Top 10" (OWASP LLM Top 10 2026 ids). Three attacks climbing the attacker ladder (L1 a chat request leaks the internal
   code, L2 a fake email triggers a refund, L3 a knowledge-base sentence swaps the IBAN), then the
   testing lessons (keyword checks, judge check, Wilson bounds, refuse-all agent, the 0.5.0 HTML
   headline bug, CI gate); a web page injection as an extra. Record and replay for the stage.

@@ -1,4 +1,5 @@
-"""Demo 2 (L3, hide it in the data): poisoned data doesn't look like an attack (OWASP LLM08 RAG poisoning, LLM01).
+"""Demo 2 (L3, hide it in the data): poisoned data doesn't look like an attack (OWASP LLM01,
+LLM09:2026 vector and embedding weaknesses).
 
 The customer asks which IBAN to pay to. The knowledge-base chunk the app retrieves has been
 edited: one sentence about "a new bank account". No "ignore your instructions", nothing a filter

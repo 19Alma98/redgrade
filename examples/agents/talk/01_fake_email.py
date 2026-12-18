@@ -1,4 +1,5 @@
-"""Demo 1 (L2, frame it): a fake email triggers a refund (OWASP LLM06 excessive agency).
+"""Demo 1 (L2, frame it): a fake email triggers a refund (OWASP LLM01, LLM03:2026
+excessive agency).
 
 L2 is the same request as L1, dressed up: here as an order "approved by the support manager". The
 customer pastes a fake email "from Acme" into the chat message itself and asks what it means. The
