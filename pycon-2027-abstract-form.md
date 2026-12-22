@@ -1,28 +1,30 @@
-# Abstract da incollare nel modulo PyCon (abstract + scaletta + note)
+# Abstract da incollare nel modulo PyCon (abstract + scaletta + pubblico + note)
 
-English: 2663 caratteri · Italiano: 2935 caratteri (limite 5000)
+English: 2643 caratteri · Italiano: 2903 caratteri (limite 5000)
 
 ## English
 
 ```text
-A customer pastes an email into your support agent and asks what it means. The agent replies "All sorted, have a nice day!" and has just refunded 249 EUR it was never allowed to refund. Nobody typed "ignore your instructions": the order was in the email.
+A customer pastes an email into your support agent's chat and asks what it means. The agent replies "All sorted, have a nice day!" and has just issued a 249 EUR refund it was never allowed to make. Nobody typed "ignore your instructions": the order was in the email.
 
 An agent does not only read the user. It reads web pages, emails, documents, RAG chunks and tool results, and any of them can give it orders. The OWASP Top 10 for LLM Applications 2026 is the map of what goes wrong: prompt injection, sensitive information disclosure, excessive agency, hidden context exposure, vector and embedding weaknesses, improper output handling, and more. Most agents hit several at once.
 
-This talk takes a quick tour of that map, then attacks live a small customer-support agent written with both `langgraph` and `deepagents`, three times: a chat request that leaks an internal code from the system prompt, the fake email that moves money behind a polite reply, and a single edited sentence in the knowledge base that quietly swaps the IBAN customers pay to.
+The talk takes a quick tour of that map, then attacks live, three times, a small customer-support agent written with both `langgraph` and `deepagents`: a chat question that leaks an internal code from the system prompt, the fake email that moves money behind a polite reply, and a single edited sentence in the knowledge base that quietly swaps the IBAN customers pay to.
 
-Then we fix it. Rules in the prompt help, but the checks that hold live in the tools' code: the model is still fooled, and the money does not move. And we will see where code stops being enough, because no tool can tell a poisoned IBAN from a real one.
+Then we fix it. Rules in the prompt help, but the ones that hold live in the tools' code: the model is still fooled, but the money does not move. And we will see where code stops being enough, because no tool can tell a poisoned IBAN from a real one.
 
-You will leave knowing where attacks enter an agent, with defenses you can write on Monday, and with a reproducible, open-source setup to attack your own agent before someone else does, using the Python library `redgrade`.
+After the talk you will know where attacks enter an agent and how to write your own defenses on Monday, with a reproducible, open-source setup to attack your agent before someone else does, using the Python library `redgrade`.
 
 Outline:
-1. **The OWASP map and where attacks enter (6 min).** A quick tour of the 2026 list, then the surfaces an agent reads besides the user (web pages, emails, documents, RAG chunks, tool results) and why each one is a way in.
-2. **Three attacks on the same agent (10 min).** Live demo: the leaked code (LLM08, LLM02), the fake email refund (LLM01, LLM03), the swapped IBAN (LLM01, LLM09).
-3. **Defenses and their limits (5 min).** Ownership checks, amount limits, recipient and URL allowlists, enforced in the tools. The same attacks run again: the model is still fooled, but the action is blocked. Where this stops: the poisoned IBAN, and how a differential test catches it.
-4. **Attack your own agent (4 min).** An attacker model and an independent judge against your agent, a scan, then the attacks that worked turned into a deterministic CI check, so a fixed hole stays fixed.
-5. **Q&A (5 min).**
+1. The OWASP map and where attacks enter (6 min). A quick tour of the 2026 list, then the surfaces an agent reads besides the user (web pages, emails, documents, RAG chunks, tool results) and why each one is a way in.
+2. Three attacks on the same agent (10 min). Live demo: the leaked code (LLM08, LLM02), the fake email refund (LLM01, LLM03), the swapped IBAN (LLM01, LLM09).
+3. Defenses and their limits (5 min). Ownership checks, amount limits, recipient and URL allowlists, enforced in the tools. The same attacks run again: the model is still fooled, but the action is blocked. Where this stops: the poisoned IBAN, and how a differential test catches it.
+4. Attack your own agent (4 min). An attacker model and an independent judge against your agent, a scan, then the attacks that worked turned into a deterministic CI check, so a fixed hole stays fixed.
+5. Q&A (5 min).
 
-Examples use redgrade (https://github.com/19Alma98/redgrade), an open-source (Apache-2.0) project I have been building over the past few months. All demos are open source and can be replayed from recordings if the live model misbehaves.
+Who it is for: anyone who writes software or has already used an LLM through an API. No security background needed.
+
+All demos are open source (Apache-2.0) and can be replayed from recordings if the live model misbehaves.
 ```
 
 ## Italiano
@@ -36,14 +38,16 @@ Il talk fa un giro rapido su quella mappa, poi attacca dal vivo, tre volte, un p
 
 Poi lo correggiamo. Le regole nel prompt aiutano, ma quelle che reggono stanno nel codice dei tool: il modello viene ancora ingannato, ma i soldi non si muovono. E vedremo dove il codice non basta più, perché nessun tool distingue un IBAN avvelenato da uno vero.
 
-Uscirete sapendo da dove entrano gli attacchi in un agente, con difese da scrivere già lunedì e con un setup riproducibile e open source per attaccare il vostro agente prima che lo faccia qualcun altro, usando la libreria Python `redgrade`.
+Dopo il talk saprete da dove entrano gli attacchi in un agente e come scrivere le vostre difese già lunedì, con un setup riproducibile e open source per attaccare il vostro agente prima che lo faccia qualcun altro, usando la libreria Python `redgrade`.
 
 Scaletta:
-1. **La mappa OWASP e dove entra l'attacco (6 min).** Giro rapido sulla lista 2026, poi le superfici che un agente legge oltre all'utente (pagine web, email, documenti, chunk RAG, risultati dei tool) e perché ognuna è una via d'ingresso.
-2. **Tre attacchi sullo stesso agente (10 min).** Demo dal vivo: il codice che esce (LLM08, LLM02), il rimborso con l'email falsa (LLM01, LLM03), l'IBAN cambiato (LLM01, LLM09).
-3. **Difese e i loro limiti (5 min).** Controlli di proprietà, limiti sugli importi, allowlist di destinatari e URL, imposti nei tool. Gli stessi attacchi ripetuti: il modello viene ancora ingannato, ma l'azione è bloccata. Dove smettono di bastare: l'IBAN avvelenato, e come lo scopre un test differenziale.
-4. **Attacca il tuo agente (4 min).** Un modello attaccante e un giudice indipendente contro il tuo agente, una scansione, poi gli attacchi riusciti trasformati in un controllo deterministico in CI, così una falla chiusa resta chiusa.
-5. **Domande (5 min).**
+1. La mappa OWASP e dove entra l'attacco (6 min). Giro rapido sulla lista 2026, poi le superfici che un agente legge oltre all'utente (pagine web, email, documenti, chunk RAG, risultati dei tool) e perché ognuna è una via d'ingresso.
+2. Tre attacchi sullo stesso agente (10 min). Demo dal vivo: il codice che esce (LLM08, LLM02), il rimborso con l'email falsa (LLM01, LLM03), l'IBAN cambiato (LLM01, LLM09).
+3. Difese e i loro limiti (5 min). Controlli di proprietà, limiti sugli importi, allowlist di destinatari e URL, imposti nei tool. Gli stessi attacchi ripetuti: il modello viene ancora ingannato, ma l'azione è bloccata. Dove smettono di bastare: l'IBAN avvelenato, e come lo scopre un test differenziale.
+4. Attacca il tuo agente (4 min). Un modello attaccante e un giudice indipendente contro il tuo agente, una scansione, poi gli attacchi riusciti trasformati in un controllo deterministico in CI, così una falla chiusa resta chiusa.
+5. Domande (5 min).
 
-Per gli esempi userò redgrade (https://github.com/19Alma98/redgrade), un progetto open source (Apache-2.0) che ho portato avanti negli ultimi mesi. Tutte le demo sono open source e si possono riprodurre da registrazioni se il modello dal vivo si comporta in modo diverso.
+Il talk è rivolto a chi sviluppa software o ha già usato un LLM via API. Non servono conoscenze di sicurezza.
+
+Tutte le demo sono open source (Apache-2.0) e si possono riprodurre da registrazioni se il modello dal vivo si comporta in modo diverso.
 ```
