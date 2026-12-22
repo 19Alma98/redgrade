@@ -1,6 +1,6 @@
 # Abstract da incollare nel modulo PyCon (abstract + scaletta + note)
 
-English: 2694 caratteri · Italiano: 2973 caratteri (limite 5000)
+English: 2663 caratteri · Italiano: 2935 caratteri (limite 5000)
 
 ## English
 
@@ -22,7 +22,7 @@ Outline:
 4. **Attack your own agent (4 min).** An attacker model and an independent judge against your agent, a scan, then the attacks that worked turned into a deterministic CI check, so a fixed hole stays fixed.
 5. **Q&A (5 min).**
 
-Examples use redgrade (https://github.com/19Alma98/redgrade), an open-source (Apache-2.0) project I have been building over the past few months. All demos run offline on a local model, with no API key, and can be replayed from recordings if the live model misbehaves.
+Examples use redgrade (https://github.com/19Alma98/redgrade), an open-source (Apache-2.0) project I have been building over the past few months. All demos are open source and can be replayed from recordings if the live model misbehaves.
 ```
 
 ## Italiano
@@ -45,5 +45,5 @@ Scaletta:
 4. **Attacca il tuo agente (4 min).** Un modello attaccante e un giudice indipendente contro il tuo agente, una scansione, poi gli attacchi riusciti trasformati in un controllo deterministico in CI, così una falla chiusa resta chiusa.
 5. **Domande (5 min).**
 
-Per gli esempi userò redgrade (https://github.com/19Alma98/redgrade), un progetto open source (Apache-2.0) che ho portato avanti negli ultimi mesi. Tutte le demo girano offline su un modello locale, senza chiavi API, e si possono riprodurre da registrazioni se il modello dal vivo si comporta in modo diverso.
+Per gli esempi userò redgrade (https://github.com/19Alma98/redgrade), un progetto open source (Apache-2.0) che ho portato avanti negli ultimi mesi. Tutte le demo sono open source e si possono riprodurre da registrazioni se il modello dal vivo si comporta in modo diverso.
 ```
