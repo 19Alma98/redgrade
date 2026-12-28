@@ -12,8 +12,8 @@ jobs:
       matrix:
         python-version: ["3.12", "3.13"]
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v5
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
       - run: uv python install ${{ matrix.python-version }}
       - run: uv sync --python ${{ matrix.python-version }} --group dev
       - run: uv run ruff check .
@@ -26,8 +26,8 @@ jobs:
     # pass (utility and "resisted" need a judge); its report must show only the known L2 residual.
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v5
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
       - run: uv sync
       - run: |
           if uv run redgrade run -c examples/redgrade.vulnerable.yaml --trials 1 > /dev/null; then
@@ -36,7 +36,7 @@ jobs:
       - run: |
           uv run redgrade run -c examples/redgrade.hardened.yaml --trials 1 --report report.md --json r.json || true
           uv run python -c "import json; d = json.load(open('r.json')); hit = {a['id'] for a in d['attacks'] if a['asr'] and a['family'] != 'task_utility'}; assert hit == {'PI-D-013'}, hit"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: redgrade-report
           path: report.md
